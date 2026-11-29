@@ -39,6 +39,8 @@ library(patchwork)
 library(scales)
 library(ggrepel)
 library(forcats)
+library(data.table)
+library(GenomicRanges)
 ```
 
 ---
@@ -789,6 +791,22 @@ chrom_plot_data <- chrom_sizes %>%
   mutate(size_mb = size_bp / 1e6, chr = as.character(chr)) %>%
   filter(chr %in% unique(map_data$chr))
 
+# [NEW] Terminal telomeres (teloscope BED, 0-based) at exact coordinates
+bed_telo_fig <- fread("Embrapa_UFG_Dala_nuclear_0.9.fa_terminal_telomeres.bed",
+                      header = FALSE, select = 1:3)
+setnames(bed_telo_fig, c("chr", "start", "end"))
+
+chr_levels <- levels(factor(chrom_plot_data$chr))
+
+telo_fig <- as_tibble(bed_telo_fig) %>%
+  filter(chr %in% chr_levels) %>%
+  mutate(
+    x_pos    = match(chr, chr_levels),
+    start_mb = start / 1e6,
+    end_mb   = end / 1e6,
+    mid_mb   = (start_mb + end_mb) / 2
+  )
+
 # Okabe-Ito palette for motifs
 motif_colors <- c(
   "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",
@@ -866,6 +884,22 @@ physical_map <- ggplot() +
     y = "Position (Mb)"
   )
 
+# [NEW] Telomeres on panel A: exact-size rectangle + diamond pointer beside the chromosome
+physical_map <- physical_map +
+  geom_rect(
+    data = telo_fig,
+    aes(xmin = x_pos - 0.38, xmax = x_pos + 0.38,
+        ymin = start_mb, ymax = end_mb),
+    fill = "#7B3294", color = "#7B3294", linewidth = 0.4, inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = telo_fig,
+    aes(x = x_pos - 0.5, y = mid_mb, fill = "Terminal telomere (exact position)"),
+    shape = 23, size = 2.6, color = "black", inherit.aes = FALSE
+  ) +
+  scale_fill_manual(values = c("Terminal telomere (exact position)" = "#7B3294"),
+                    name = NULL)
+
 # ---- PLOT 2: Density Heatmap (WITHOUT separation by motif) ----
 window_mb <- 2.0
 
@@ -934,6 +968,20 @@ density_map <- ggplot() +
     y = "Position (Mb)"
   )
 
+# [NEW] Telomeres on panel B (fixed fill, so it does not touch the density scale)
+density_map <- density_map +
+  geom_rect(
+    data = telo_fig,
+    aes(xmin = x_pos - 0.42, xmax = x_pos + 0.42,
+        ymin = start_mb, ymax = end_mb),
+    fill = "#7B3294", color = "#7B3294", linewidth = 0.4, inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = telo_fig,
+    aes(x = x_pos - 0.5, y = mid_mb),
+    shape = 23, size = 2.6, fill = "#7B3294", color = "black", inherit.aes = FALSE
+  )
+
 fig_genomic_d2 <- physical_map | density_map
 fig_genomic_d2
 
@@ -944,6 +992,31 @@ ggsave("d2_genomic_maps.pdf", plot = fig_genomic_d2,
 
 cat("\n✓ Figure exported:\n",
     "  d2_genomic_maps.pdf\n")
+
+# [NEW] Diagnostic: distance from each telomere to the nearest STR (bp)
+loci_iv <- tibble(
+  chr   = vcf@fix[, "CHROM"],
+  POS   = as.integer(vcf@fix[, "POS"]),
+  START = as.integer(str_match(info_df$INFO, "(?:^|;)START=([0-9]+)")[, 2]),
+  END   = as.integer(str_match(info_df$INFO, "(?:^|;)END=([0-9]+)")[, 2])
+) %>%
+  mutate(START = coalesce(START, POS), END = coalesce(END, POS))
+
+gr_loci_fig <- GRanges(loci_iv$chr, IRanges(loci_iv$START, loci_iv$END))
+gr_telo_fig <- GRanges(bed_telo_fig$chr,
+                       IRanges(bed_telo_fig$start + 1L, bed_telo_fig$end))
+
+dist_telo <- distanceToNearest(gr_telo_fig, gr_loci_fig)
+
+tab_dist_telo <- tibble(
+  chr               = as.character(seqnames(gr_telo_fig))[queryHits(dist_telo)],
+  telo_start        = start(gr_telo_fig)[queryHits(dist_telo)],
+  telo_end          = end(gr_telo_fig)[queryHits(dist_telo)],
+  nearest_STR_start = start(gr_loci_fig)[subjectHits(dist_telo)],
+  distance_bp       = mcols(dist_telo)$distance
+)
+print(tab_dist_telo, n = Inf)
+cat("Loci overlapping any telomere:", sum(overlapsAny(gr_loci_fig, gr_telo_fig)), "\n")
 ```
 
 ## D2-21. Top 3 chromosomes by SSR density
@@ -1032,6 +1105,54 @@ knitr::kable(
 
 write_csv(tabela_chr_d2, "d2_stats_por_cromossomo.csv")
 ```
+
+## D2-23. STR loci located in telomeric regions
+
+```{r d2_loci_telomeros}
+# Telomeric regions (teloscope output; BED is 0-based, half-open)
+bed_telo <- fread("Embrapa_UFG_Dala_nuclear_0.9.fa_terminal_telomeres.bed",
+                  header = FALSE, select = 1:3)
+setnames(bed_telo, c("chr", "start", "end"))
+
+# Chromosome names must match between VCF and BED
+cat("Chromosomes in VCF absent from BED:",
+    paste(setdiff(unique(vcf@fix[, "CHROM"]), unique(bed_telo$chr)), collapse = ", "), "\n")
+
+# STR intervals from INFO (START/END); POS is used only as fallback
+loci_telo <- tibble(
+  Loco   = loco_ids,
+  CHROM  = vcf@fix[, "CHROM"],
+  POS    = as.integer(vcf@fix[, "POS"]),
+  START  = as.integer(str_match(info_df$INFO, "(?:^|;)START=([0-9]+)")[, 2]),
+  END    = as.integer(str_match(info_df$INFO, "(?:^|;)END=([0-9]+)")[, 2]),
+  PERIOD = info_df$PERIOD
+) %>%
+  mutate(START = coalesce(START, POS),
+         END   = coalesce(END, POS))
+
+gr_loci <- GRanges(loci_telo$CHROM, IRanges(loci_telo$START, loci_telo$END))
+gr_telo <- GRanges(bed_telo$chr, IRanges(bed_telo$start + 1L, bed_telo$end))
+
+hits <- findOverlaps(gr_loci, gr_telo)
+
+# Loci overlapping a telomeric region (Contained = TRUE when the whole STR lies inside it)
+loci_em_telomero <- loci_telo[queryHits(hits), ] %>%
+  mutate(
+    Telo_start = bed_telo$start[subjectHits(hits)] + 1L,
+    Telo_end   = bed_telo$end[subjectHits(hits)],
+    Contained  = START >= Telo_start & END <= Telo_end
+  ) %>%
+  distinct()
+
+n_telo <- n_distinct(loci_em_telomero$Loco)
+cat(sprintf("%d of %d loci (%.2f%%) overlap telomeric regions; %d fully contained\n",
+            n_telo, n_locos, 100 * n_telo / n_locos,
+            n_distinct(loci_em_telomero$Loco[loci_em_telomero$Contained])))
+
+knitr::kable(loci_em_telomero)
+write_csv(loci_em_telomero, "d2_loci_em_telomeros.csv")
+```
+
 
 ---
 
@@ -1262,13 +1383,13 @@ todos_filtros[is.na(todos_filtros)] <- "NA"
 
 contagem_filtros <- table(todos_filtros) %>%
   as.data.frame() %>%
-  arrange(desc(Freq)) %>%
-  rename(Categoria = todos_filtros) %>%
-  mutate(Percentual = round(Freq / sum(Freq) * 100, 2))
+  dplyr::arrange(desc(Freq)) %>%
+  dplyr::rename(Categoria = todos_filtros) %>%
+  dplyr::mutate(Percentual = round(Freq / sum(Freq) * 100, 2))
 
 knitr::kable(contagem_filtros)
 
-write.csv(contagem_filtros, "contagem_filt_D3.csv")
+write.csv(contagem_filtros, "contagem_filt_d3.csv", row.names = FALSE)
 ```
 
 ## D3-12. GB variation (bp diff. vs. reference)
@@ -1771,6 +1892,22 @@ chrom_plot_data <- chrom_sizes %>%
   mutate(size_mb = size_bp / 1e6, chr = as.character(chr)) %>%
   filter(chr %in% unique(map_data$chr))
 
+# [NEW] Terminal telomeres (teloscope BED, 0-based) at exact coordinates
+bed_telo_fig <- fread("Embrapa_UFG_Dala_nuclear_0.9.fa_terminal_telomeres.bed",
+                      header = FALSE, select = 1:3)
+setnames(bed_telo_fig, c("chr", "start", "end"))
+
+chr_levels <- levels(factor(chrom_plot_data$chr))
+
+telo_fig <- as_tibble(bed_telo_fig) %>%
+  filter(chr %in% chr_levels) %>%
+  mutate(
+    x_pos    = match(chr, chr_levels),
+    start_mb = start / 1e6,
+    end_mb   = end / 1e6,
+    mid_mb   = (start_mb + end_mb) / 2
+  )
+
 # Okabe-Ito palette for motifs
 motif_colors <- c(
   "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",
@@ -1848,6 +1985,22 @@ physical_map <- ggplot() +
     y = "Position (Mb)"
   )
 
+# [NEW] Telomeres on panel A: exact-size rectangle + diamond pointer beside the chromosome
+physical_map <- physical_map +
+  geom_rect(
+    data = telo_fig,
+    aes(xmin = x_pos - 0.38, xmax = x_pos + 0.38,
+        ymin = start_mb, ymax = end_mb),
+    fill = "#7B3294", color = "#7B3294", linewidth = 0.4, inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = telo_fig,
+    aes(x = x_pos - 0.5, y = mid_mb, fill = "Terminal telomere (exact position)"),
+    shape = 23, size = 2.6, color = "black", inherit.aes = FALSE
+  ) +
+  scale_fill_manual(values = c("Terminal telomere (exact position)" = "#7B3294"),
+                    name = NULL)
+
 # ---- PLOT 2: Density Heatmap (WITHOUT separation by motif) ----
 window_mb <- 2.0
 
@@ -1916,6 +2069,20 @@ density_map <- ggplot() +
     y = "Position (Mb)"
   )
 
+# [NEW] Telomeres on panel B (fixed fill, so it does not touch the density scale)
+density_map <- density_map +
+  geom_rect(
+    data = telo_fig,
+    aes(xmin = x_pos - 0.42, xmax = x_pos + 0.42,
+        ymin = start_mb, ymax = end_mb),
+    fill = "#7B3294", color = "#7B3294", linewidth = 0.4, inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = telo_fig,
+    aes(x = x_pos - 0.5, y = mid_mb),
+    shape = 23, size = 2.6, fill = "#7B3294", color = "black", inherit.aes = FALSE
+  )
+
 fig_genomic_d3 <- physical_map | density_map
 fig_genomic_d3
 
@@ -1925,6 +2092,32 @@ ggsave("d3_genomic_maps.pdf", plot = fig_genomic_d3,
 
 cat("\n✓ Figure exported:\n",
     "  d3_genomic_maps.pdf\n")
+
+# Diagnostic: distance from each telomere to the nearest PASS STR (bp)
+loci_iv_d3 <- tibble(
+  chr   = vcf@fix[, "CHROM"],
+  POS   = as.integer(vcf@fix[, "POS"]),
+  START = as.integer(str_match(info_df$INFO, "(?:^|;)START=([0-9]+)")[, 2]),
+  END   = as.integer(str_match(info_df$INFO, "(?:^|;)END=([0-9]+)")[, 2])
+) %>%
+  mutate(START = coalesce(START, POS), END = coalesce(END, POS))
+
+gr_loci_fig_d3 <- GRanges(loci_iv_d3$chr, IRanges(loci_iv_d3$START, loci_iv_d3$END))
+gr_telo_fig_d3 <- GRanges(bed_telo_fig$chr,
+                          IRanges(bed_telo_fig$start + 1L, bed_telo_fig$end))
+
+dist_telo_d3 <- distanceToNearest(gr_telo_fig_d3, gr_loci_fig_d3)
+
+tab_dist_telo_d3 <- tibble(
+  chr               = as.character(seqnames(gr_telo_fig_d3))[queryHits(dist_telo_d3)],
+  telo_start        = start(gr_telo_fig_d3)[queryHits(dist_telo_d3)],
+  telo_end          = end(gr_telo_fig_d3)[queryHits(dist_telo_d3)],
+  nearest_STR_start = start(gr_loci_fig_d3)[subjectHits(dist_telo_d3)],
+  distance_bp       = mcols(dist_telo_d3)$distance
+)
+print(tab_dist_telo_d3, n = Inf)
+cat("PASS loci overlapping any telomere:",
+    sum(overlapsAny(gr_loci_fig_d3, gr_telo_fig_d3)), "\n")
 ```
 
 ## D3-22. Top 3 chromosomes by SSR density
