@@ -1,0 +1,446 @@
+---
+title: "Caracterização e seleção de locos STR a partir de VCF HipSTR"
+author: "tnsoares@ufg.br"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    code_folding: hide
+  pdf_document:
+    toc: true
+    number_sections: true
+lang: pt-BR
+---
+
+## Descrição
+
+Caracterização e seleção de locos STR a partir de um arquivo VCF produzido pelo HipSTR.
+
+**Entrada:** `hipstr_post_dumpstr_filtered_trf.vcf`  
+**Saídas:** tabelas CSV e arquivo PDF com gráficos.
+
+### Adendo sobre a modificação do filtro nskip
+
+Na versão original deste script, o último critério do funil era a razão entre NSKIP e a soma de DP e NSKIP, descrita no código como proporção máxima de reads descartados. Segundo a documentação do HipSTR, disponível no site oficial em hipstr-tool.github.io/HipSTR, o campo NSKIP do INFO conta amostras não genotipadas, enquanto o campo DP conta os reads usados na genotipagem de todas as amostras. A razão original combinava, portanto, duas unidades distintas, não representava proporção de reads descartados e, com limiar de 0,10, praticamente não removia locos além dos já eliminados pelo filtro de proporção de indivíduos genotipados.
+
+Esse critério foi substituído por duas razões entre contagens de reads do mesmo locus, DSTUTTER sobre DP e DFLANKINDEL sobre DP, que a seção Call Filtering da documentação do HipSTR indica como indicadores de locos problemáticos. Cada razão é aplicada em uma etapa própria do funil para que se saiba qual delas reprovou cada locus. O limiar de 0,15 foi adaptado do valor que o HipSTR usa no filtro por chamada, e a documentação não define um valor para o locus inteiro, de modo que o corte deve ser avaliado na distribuição das duas razões, disponível em `diversidade_todos_locos.csv`. O campo NSKIP continua extraído e exportado nas tabelas como informação descritiva, mas não participa mais da filtragem.
+
+Antes de executar convém confirmar que DSTUTTER e DFLANKINDEL permanecem no INFO do VCF após o DumpSTR, o que o script verifica na leitura.
+
+### Referências citadas no script
+
+- Botstein et al. (1980), *Am J Hum Genet* 32:314–331.
+- Brookfield (1996), *Mol Ecol* 5:453–455.
+- Chakraborty et al. (1974), apud Hedrick (2011), cap. 8.
+- Dakin & Avise (2004), *Heredity* 93:504–509.
+- Nei (1978), *Genetics* 89:583–590.
+- Paetkau et al. (1998), *Mol Ecol* 7:113–118.
+- Selkoe & Toonen (2006), *Ecol Lett* 9:615–629.
+- Weir & Cockerham (1984), *Evolution* 38:1358–1370.
+- Wigginton et al. (2005), *Am J Hum Genet* 76:887–893.
+- Willems et al. (2017), *Nat Methods* 14:590–592.
+
+## 0. Pacotes
+
+```{r pacotes, message=FALSE, warning=FALSE}
+pkgs <- c("vcfR", "adegenet", "pegas", "poppr",
+          "dplyr", "tidyr", "ggplot2", "patchwork")
+invisible(lapply(pkgs, function(p) {
+  if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+  library(p, character.only = TRUE)
+}))
+```
+
+## 1. Parâmetros
+
+```{r parametros}
+VCF_FILE        <- "hipstr_post_dumpstr_filtered_mq1.vcf"
+OUT_DIR         <- "resultados_script_than"
+N_TOTAL         <- 24      # numero total de individuos no estudo
+
+# Limiares de filtragem
+THRESH_PROP_GENO  <- 0.70  # proporcao minima de individuos genotipados
+THRESH_HE_MIN     <- 0.10  # He minima (loco informativo)
+THRESH_HE_MAX     <- 0.90  # He maxima (suspeita de duplicacao)
+THRESH_HO_MIN     <- 0.10  # Ho minima
+THRESH_HO_MAX     <- 0.95  # Ho maxima
+THRESH_FNULL      <- 0.20  # frequencia maxima de alelo nulo (Brookfield 1996)
+THRESH_HWE        <- 0.05  # p-valor minimo HWE
+THRESH_STUTTER    <- 0.15  # razao maxima DSTUTTER/DP (reads com stutter); ver adendo
+THRESH_FLANKINDEL <- 0.15  # razao maxima DFLANKINDEL/DP (reads com indel no flanco); ver adendo
+# THRESH_NSKIP (NSKIP/(DP+NSKIP) <= 0.10) foi removido; ver adendo sobre a modificacao do nskip
+```
+
+## 2. Leitura do VCF
+
+```{r secao_2, message=FALSE, warning=FALSE}
+cat(">> Lendo VCF...\n")
+vcf <- read.vcfR(VCF_FILE, verbose = FALSE)
+
+# DSTUTTER e DFLANKINDEL substituem a razao nskip original (ver adendo)
+info_raw <- vcfR::INFO2df(vcf)
+campos_ausentes <- setdiff(c("DSTUTTER", "DFLANKINDEL"), colnames(info_raw))
+if (length(campos_ausentes) > 0) {
+  stop("Campos ausentes no INFO do VCF: ",
+       paste(campos_ausentes, collapse = ", "),
+       ". Verifique o cabecalho do VCF apos o DumpSTR.")
+}
+
+info_df <- info_raw %>%
+  as.data.frame(stringsAsFactors = FALSE) %>%
+  mutate(
+    locus_id  = paste0(vcf@fix[, "CHROM"], "_", vcf@fix[, "POS"]),
+    chrom     = vcf@fix[, "CHROM"],
+    pos       = as.integer(vcf@fix[, "POS"]),
+    filter    = vcf@fix[, "FILTER"],
+    period    = as.integer(PERIOD),
+    het_vcf   = as.numeric(HET),
+    hwep_vcf  = as.numeric(HWEP),
+    an        = as.integer(AN),
+    refac     = as.integer(REFAC),
+    nskip     = as.integer(NSKIP),          # mantido apenas como informacao descritiva
+    dstutter    = as.integer(DSTUTTER),
+    dflankindel = as.integer(DFLANKINDEL),
+    dp        = as.numeric(DP)
+  )
+
+cat(sprintf("   %d locos | %d individuos\n", nrow(info_df), N_TOTAL))
+```
+
+## 3. Frequências alélicas e parâmetros de diversidade
+
+```{r secao_3, message=FALSE, warning=FALSE}
+cat(">> Calculando parametros de diversidade por loco...\n")
+
+# Funcao: recebe string AC e REFAC, retorna lista com frequencias e estatisticas
+calc_locus_stats <- function(ac_str, refac, an, n_total) {
+
+  # frequencias alelicas
+  ac_vals    <- as.integer(strsplit(ac_str, ",")[[1]])
+  ac_vals    <- ac_vals[!is.na(ac_vals) & ac_vals > 0]   # remove zeros
+  counts     <- c(refac, ac_vals)
+  counts     <- counts[!is.na(counts) & counts > 0]
+  total      <- sum(counts)
+
+  if (total < 2 || length(counts) == 0) {
+    return(list(Na = NA, He = NA, PIC = NA,
+                F_null = NA, PI = NA, PI_sibs = NA, Pr_k = NA,
+                prop_geno = an / (2 * n_total)))
+  }
+
+  p      <- counts / total                      # frequencias alelicas
+  Na     <- length(p)                           # numero de alelos distintos
+  sum_p2 <- sum(p^2)
+  sum_p4 <- sum(p^4)
+
+  # He nao viesada — Nei (1978)
+  He <- (total / (total - 1)) * (1 - sum_p2)
+
+  # PIC — Botstein et al. (1980)
+  PIC <- 1 - sum_p2 - sum(outer(p, p, function(pi, pj) 2 * pi^2 * pj^2))
+
+  # Pr_k (exclusao de paternidade por loco) — Chakraborty et al. (1974)
+  # via Hedrick (2011) eq. 8.18a generalizada para multialelos
+  Pr_k <- He * (1 - sum_p2) - 0.5 * (sum_p2^2 - sum_p4)
+
+  # PI (probabilidade de identidade) — Paetkau et al. (1998)
+  PI <- sum_p2^2 + sum(outer(p, p, function(pi, pj) (2 * pi * pj)^2)) - sum_p4
+
+  # PI_sibs — Evett & Weir (1998)
+  PI_sibs <- 0.25 + 0.5 * sum_p2 + 0.25 * sum_p2^2 - 0.25 * sum_p4
+
+  # proporcao de individuos genotipados
+  prop_geno <- an / (2 * n_total)
+
+  # alelo nulo — estimado apos calcular Ho (feito adiante), aqui retorna He e p
+  list(Na = Na, He = round(He, 4), PIC = round(PIC, 4),
+       PI = round(PI, 4), PI_sibs = round(PI_sibs, 4),
+       Pr_k = round(Pr_k, 4), prop_geno = round(prop_geno, 3),
+       p = list(p))   # guarda frequencias para uso no Ho
+}
+
+stats_list <- mapply(calc_locus_stats,
+                     ac_str  = info_df$AC,
+                     refac   = info_df$refac,
+                     an      = info_df$an,
+                     n_total = N_TOTAL,
+                     SIMPLIFY = FALSE)
+
+# Montar tabela de diversidade
+div_table <- info_df %>%
+  select(locus_id, chrom, pos, filter, period, an, dp, nskip,
+         dstutter, dflankindel, het_vcf, hwep_vcf) %>%
+  mutate(
+    Na        = sapply(stats_list, `[[`, "Na"),
+    He        = sapply(stats_list, `[[`, "He"),
+    PIC       = sapply(stats_list, `[[`, "PIC"),
+    PI        = sapply(stats_list, `[[`, "PI"),
+    PI_sibs   = sapply(stats_list, `[[`, "PI_sibs"),
+    Pr_k      = sapply(stats_list, `[[`, "Pr_k"),
+    prop_geno = sapply(stats_list, `[[`, "prop_geno"),
+    # razoes entre contagens de reads do mesmo locus (substituem nskip_ratio; ver adendo)
+    stutter_ratio     = dstutter / dp,
+    flankindel_ratio  = dflankindel / dp
+  )
+```
+
+## 4. Heterozigosidade observada (Ho) e Fis por loco
+
+```{r secao_4, message=FALSE, warning=FALSE}
+#    usando pegas::hw.test() sobre objeto genind
+cat(">> Calculando Ho, Fis e HWE por loco (pegas)...\n")
+
+# Extrair genotipos GB -> genind (todos os locos)
+gt_raw <- vcf@gt[, -1]   # remove coluna FORMAT
+fmt    <- vcf@gt[1, 1]
+fields <- strsplit(fmt, ":")[[1]]
+gb_idx <- which(fields == "GB")
+
+parse_gb_cell <- function(cell) {
+  if (is.na(cell) || cell == ".") return(c(NA_integer_, NA_integer_))
+  v <- strsplit(cell, ":")[[1]]
+  if (gb_idx > length(v) || v[gb_idx] == ".") return(c(NA_integer_, NA_integer_))
+  pair <- suppressWarnings(as.integer(strsplit(v[gb_idx], "\\|")[[1]]))
+  if (length(pair) != 2) return(c(NA_integer_, NA_integer_))
+  pair + 100L
+}
+
+n_loci <- nrow(gt_raw)
+n_ind  <- ncol(gt_raw)
+snames <- colnames(vcf@gt)[-1]
+lnames <- div_table$locus_id
+
+# Montar matriz de genotipos (individuos x locos)
+geno_mat <- matrix(NA_character_, nrow = n_ind, ncol = n_loci,
+                   dimnames = list(snames, lnames))
+
+for (i in seq_len(n_loci)) {
+  fmt_i  <- vcf@gt[i, 1]
+  flds_i <- strsplit(fmt_i, ":")[[1]]
+  gb_i   <- which(flds_i == "GB")
+  for (j in seq_len(n_ind)) {
+    cell <- gt_raw[i, j]
+    if (is.na(cell) || cell == ".") next
+    v <- strsplit(cell, ":")[[1]]
+    if (gb_i > length(v) || v[gb_i] == ".") next
+    pair <- suppressWarnings(as.integer(strsplit(v[gb_i], "\\|")[[1]]))
+    if (length(pair) == 2 && !any(is.na(pair))) {
+      geno_mat[j, i] <- paste0(
+        formatC(pair[1] + 100L, width = 3, flag = "0"), "/",
+        formatC(pair[2] + 100L, width = 3, flag = "0")
+      )
+    }
+  }
+}
+
+# genind — nomes sanitizados para df2genind
+lnames_safe <- gsub("[^A-Za-z0-9_]", "_", lnames)
+geno_df     <- as.data.frame(geno_mat, stringsAsFactors = FALSE)
+colnames(geno_df) <- lnames_safe
+
+gen_all <- df2genind(X = geno_df, sep = "/",
+                     ind.names = snames, loc.names = lnames_safe,
+                     ploidy = 2, NA.char = NA)
+locNames(gen_all) <- lnames
+
+# Ho por loco via summary(genind)
+gen_summary <- summary(gen_all)
+Ho_vec      <- gen_summary$Hobs
+
+# Fis por loco via Hobs e Hexp do genind (Weir & Cockerham 1984)
+He_genind   <- gen_summary$Hexp
+Fis_vec     <- 1 - (Ho_vec / He_genind)
+
+# HWE por loco via pegas (Wigginton et al. 2005)
+hwe_res  <- pegas::hw.test(gen_all, B = 0)   # B=0: qui-quadrado; B>0: permutacao
+hwe_pval <- hwe_res[, "Pr(chi^2 >)"]
+
+# Alelo nulo — Brookfield (1996)
+F_null_vec <- (He_genind - Ho_vec) / (1 + He_genind)
+
+# Juntar na tabela principal
+div_table <- div_table %>%
+  mutate(
+    Ho      = round(Ho_vec[locus_id], 4),
+    Fis     = round(Fis_vec[locus_id], 4),
+    HWE_p   = round(hwe_pval[locus_id], 4),
+    F_null  = round(F_null_vec[locus_id], 4)
+  )
+```
+
+## 5. Probabilidade combinada de exclusão de paternidade
+
+```{r secao_5, message=FALSE, warning=FALSE}
+#    Pr = 1 - prod(1 - Pr_k)  — Chakraborty et al. (1974), Hedrick eq. 8.18b
+Pr_combinado <- 1 - prod(1 - div_table$Pr_k, na.rm = TRUE)
+cat(sprintf("   Pr combinado (todos os locos): %.6f\n", Pr_combinado))
+```
+
+## 6. Funil de filtragem
+
+```{r secao_6, message=FALSE, warning=FALSE}
+cat(">> Aplicando filtros...\n")
+
+funil <- list()
+funil[["0_total"]] <- nrow(div_table)
+
+f1 <- div_table %>% filter(prop_geno >= THRESH_PROP_GENO)
+funil[["1_prop_geno"]] <- nrow(f1)
+
+f2 <- f1 %>% filter(He >= THRESH_HE_MIN & He <= THRESH_HE_MAX)
+funil[["2_He"]] <- nrow(f2)
+
+f3 <- f2 %>% filter(Ho >= THRESH_HO_MIN & Ho <= THRESH_HO_MAX)
+funil[["3_Ho"]] <- nrow(f3)
+
+f4 <- f3 %>% filter(F_null <= THRESH_FNULL)
+funil[["4_F_null"]] <- nrow(f4)
+
+f5 <- f4 %>% filter(HWE_p >= THRESH_HWE)
+funil[["5_HWE"]] <- nrow(f5)
+
+# Etapas 6 e 7 substituem a antiga etapa 6_nskip (ver adendo)
+f6 <- f5 %>% filter(stutter_ratio <= THRESH_STUTTER)
+funil[["6_stutter"]] <- nrow(f6)
+
+f7 <- f6 %>% filter(flankindel_ratio <= THRESH_FLANKINDEL)
+funil[["7_flankindel"]] <- nrow(f7)
+
+locos_finais <- f7
+
+# Pr combinado dos locos selecionados
+Pr_sel <- 1 - prod(1 - locos_finais$Pr_k, na.rm = TRUE)
+cat(sprintf("   Pr combinado (locos selecionados): %.6f\n", Pr_sel))
+
+# Tabela funil
+funil_df <- data.frame(
+  Etapa    = names(funil),
+  Criterio = c(
+    "Total de locos",
+    paste0("Prop. genotipados >= ", THRESH_PROP_GENO),
+    paste0("He [", THRESH_HE_MIN, ", ", THRESH_HE_MAX, "]"),
+    paste0("Ho [", THRESH_HO_MIN, ", ", THRESH_HO_MAX, "]"),
+    paste0("F_null <= ", THRESH_FNULL),
+    paste0("HWE p >= ", THRESH_HWE),
+    paste0("Stutter ratio (DSTUTTER/DP) <= ", THRESH_STUTTER),
+    paste0("Flank indel ratio (DFLANKINDEL/DP) <= ", THRESH_FLANKINDEL)
+  ),
+  N_locos  = unlist(funil)
+)
+
+print(funil_df)
+```
+
+## 7. Exportar tabelas
+
+```{r secao_7, message=FALSE, warning=FALSE}
+cat(">> Exportando tabelas...\n")
+
+write.csv(div_table,
+          file.path(OUT_DIR, "diversidade_todos_locos.csv"),
+          row.names = FALSE)
+
+write.csv(locos_finais,
+          file.path(OUT_DIR, "locos_selecionados.csv"),
+          row.names = FALSE)
+
+write.csv(funil_df,
+          file.path(OUT_DIR, "funil_filtragem.csv"),
+          row.names = FALSE)
+
+cat("   diversidade_todos_locos.csv\n")
+cat("   locos_selecionados.csv\n")
+cat("   funil_filtragem.csv\n")
+```
+
+## 8. Gráficos
+
+```{r secao_8, message=FALSE, warning=FALSE}
+cat(">> Gerando graficos...\n")
+
+pdf(file.path(OUT_DIR, "caracterizacao_locos.pdf"), width = 10, height = 8)
+
+# 8a. Expected heterozygosity distribution
+p1 <- ggplot(div_table, aes(x = He)) +
+  geom_histogram(bins = 40, fill = "steelblue", color = "white") +
+  geom_vline(xintercept = c(THRESH_HE_MIN, THRESH_HE_MAX),
+             linetype = "dashed", color = "red") +
+  labs(title = "Expected heterozygosity (He) distribution",
+       x = "He", y = "Number of loci") +
+  theme_classic()
+
+# 8b. Expected vs observed heterozygosity
+p2 <- ggplot(div_table, aes(x = He, y = Ho)) +
+  geom_point(alpha = 0.4, size = 1.5) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "red") +
+  labs(title = "Expected vs. observed heterozygosity",
+       x = "He", y = "Ho") +
+  theme_classic()
+
+# 8c. Null allele frequency distribution
+p3 <- ggplot(div_table, aes(x = F_null)) +
+  geom_histogram(bins = 40, fill = "coral", color = "white") +
+  geom_vline(xintercept = THRESH_FNULL,
+             linetype = "dashed", color = "red") +
+  labs(title = "Null allele frequency per locus (Brookfield 1996)",
+       x = "Null allele frequency", y = "Number of loci") +
+  theme_classic()
+
+# 8d. Paternity exclusion probability per locus
+p4 <- ggplot(div_table, aes(x = Pr_k)) +
+  geom_histogram(bins = 40, fill = "seagreen", color = "white") +
+  labs(title = "Paternity exclusion probability per locus (Chakraborty et al. 1974)",
+       x = "Pr_k", y = "Number of loci") +
+  theme_classic()
+
+# 8e. Filtering funnel
+p5 <- ggplot(funil_df, aes(x = factor(Etapa, levels = Etapa), y = N_locos)) +
+  geom_col(fill = "steelblue") +
+  geom_text(aes(label = N_locos), vjust = -0.3, size = 3.5) +
+  labs(title = "Locus filtering funnel",
+       x = NULL, y = "Number of loci") +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+
+# 8f. PIC vs He
+p6 <- ggplot(div_table, aes(x = He, y = PIC)) +
+  geom_point(alpha = 0.4, size = 1.5, color = "purple") +
+  labs(title = "Polymorphic information content vs. He (Botstein et al. 1980)",
+       x = "He", y = "PIC") +
+  theme_classic()
+
+# Exibir individualmente no plot do R
+print(p1)
+print(p2)
+print(p3)
+print(p4)
+print(p5)
+print(p6)
+
+# Salvar todos juntos no PDF
+print((p1 | p2) / (p3 | p4) / (p5 | p6))
+
+dev.off()
+cat("   caracterizacao_locos.pdf\n")
+```
+
+## 9. Resumo final
+
+```{r secao_9, message=FALSE, warning=FALSE}
+cat("\n── Resumo ──────────────────────────────────────────────\n")
+cat(sprintf("Locos totais           : %d\n", nrow(div_table)))
+cat(sprintf("Locos selecionados     : %d\n", nrow(locos_finais)))
+cat(sprintf("He media (selecionados): %.3f\n", mean(locos_finais$He, na.rm = TRUE)))
+cat(sprintf("Ho media (selecionados): %.3f\n", mean(locos_finais$Ho, na.rm = TRUE)))
+cat(sprintf("Na media (selecionados): %.1f\n", mean(locos_finais$Na, na.rm = TRUE)))
+cat(sprintf("Pr combinado           : %.6f\n", Pr_sel))
+cat("────────────────────────────────────────────────────────\n")
+cat(">> Concluido.\n")
+```
+
+## Observações de execução
+
+O script define `OUT_DIR` como `resultados_script_than`. Certifique-se de que essa pasta exista antes da exportação dos arquivos, ou crie-a previamente com `dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)`. Essa etapa não foi acrescentada automaticamente ao código original.
+
+Para executar o documento, coloque o VCF no diretório de trabalho do R ou ajuste `VCF_FILE` para o caminho correto. A instalação dos pacotes permanece no chunk inicial, conforme o script original.

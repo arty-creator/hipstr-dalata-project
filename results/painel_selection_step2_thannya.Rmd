@@ -1,0 +1,468 @@
+---
+title: "Análise das sequências REF/ALT dos locos STR selecionados"
+author: "tnsoares@ufg.br"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    code_folding: hide
+  pdf_document:
+    toc: true
+    number_sections: true
+lang: pt-BR
+---
+
+## Descrição
+
+Análise das sequências REF/ALT dos locos STR selecionados a partir do VCF do HipSTR.
+
+**Entradas:** `hipstr_post_dumpstr_filtered_trf.vcf` e `resultados_script_than/locos_selecionados.csv` (saída de `loci_characterization.R`).  
+**Saídas:** tabelas CSV e arquivos PDF com gráficos.
+
+### Referências citadas no script
+
+- Chambers & MacAvoy (2000), *Genetica* 109:9–24 — locos compostos/imperfeitos.
+- Ellegren (2004), *Nature Reviews Genetics* 5:435–445 — mecanismo mutacional STR.
+- Selkoe & Toonen (2006), *Ecology Letters* 9:615–629 — critérios de qualidade.
+
+## 0. Pacotes
+
+```{r pacotes, message=FALSE, warning=FALSE}
+pkgs <- c("vcfR", "stringr", "dplyr", "tidyr", "ggplot2", "patchwork")
+invisible(lapply(pkgs, function(p) {
+  if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+  library(p, character.only = TRUE)
+}))
+```
+
+## 1. Parâmetros
+
+```{r parametros}
+VCF_FILE    <- "hipstr_post_dumpstr_filtered_mq1.vcf"
+LOCI_FILE   <- "resultados_script_than/locos_selecionados.csv"   # saida de loci_characterization.R
+OUT_DIR     <- "resultados_script_than"
+
+# Limiares de cobertura do motivo para classificacao do loco
+# Referencia: Chambers & MacAvoy (2000) Genetica 109:9-24
+THRESH_PERFECT  <- 0.90   # >= 90%  -> simple_perfect
+THRESH_IMPERFECT <- 0.70  # 70-89%  -> simple_imperfect
+                           # < 70%   -> complex (candidato a exclusao)
+
+# Limiares de filtragem por sequencia
+THRESH_STEPWISE      <- 0.80   # fracao minima de mutacoes stepwise
+THRESH_RANGE_MAX     <- 20     # amplitude alélica maxima (unidades de repeticao)
+EXCL_COMPLEX         <- TRUE   # excluir locos complex (cobertura < 0.70)?
+EXCL_HOMOPLASY       <- TRUE   # excluir locos com homoplasia de tamanho?
+EXCL_PERIOD1         <- TRUE   # excluir homopolimeros (period == 1)?
+```
+
+## 2. Leitura do VCF e dos locos selecionados
+
+```{r secao_2, message=FALSE, warning=FALSE}
+cat(">> Lendo VCF...\n")
+vcf <- read.vcfR(VCF_FILE, verbose = FALSE)
+
+cat(">> Lendo locos selecionados...\n")
+locos_sel <- read.csv(LOCI_FILE, stringsAsFactors = FALSE)
+loci_ids  <- locos_sel$locus_id
+
+# Montar tabela com REF, ALT, PERIOD, START, END para todos os locos do VCF
+info_raw <- vcfR::INFO2df(vcf) %>%
+  as.data.frame(stringsAsFactors = FALSE)
+
+vcf_df <- data.frame(
+  locus_id = paste0(vcf@fix[, "CHROM"], "_", vcf@fix[, "POS"]),
+  chrom    = vcf@fix[, "CHROM"],
+  pos      = as.integer(vcf@fix[, "POS"]),
+  ref      = vcf@fix[, "REF"],
+  alt      = vcf@fix[, "ALT"],
+  str_start = as.integer(info_raw$START),
+  str_end   = as.integer(info_raw$END),
+  stringsAsFactors = FALSE
+) %>%
+  left_join(select(locos_sel, locus_id, period), by = "locus_id") %>%
+  mutate(
+    # bases flanqueantes antes do STR (START - POS)
+    offset   = str_start - pos,
+    # comprimento da regiao STR no genoma
+    str_len  = str_end - str_start + 1,
+    # sequencia REF restrita ao STR (sem flanking)
+    ref_str  = substr(ref, offset + 1, offset + str_len)
+  )
+
+# Filtrar apenas locos selecionados
+vcf_sel <- vcf_df %>%
+  filter(locus_id %in% loci_ids) %>%
+  filter(!is.na(period))
+
+cat(sprintf("   %d locos selecionados para analise de sequencia\n", nrow(vcf_sel)))
+```
+
+## 3. Funções auxiliares
+
+```{r secao_3, message=FALSE, warning=FALSE}
+# 3a. Extrair todos os alelos de um loco aparando as bases flanqueantes
+# offset: numero de bases flanqueantes no inicio de REF e ALT
+# str_len: comprimento da regiao STR
+get_alleles <- function(ref, alt, offset, str_len) {
+  trim <- function(seq) {
+    # remove offset bases do inicio; comprimento final pode variar entre alelos
+    # (insercoes/delecoes alteram o tamanho alem de str_len)
+    substr(seq, offset + 1, nchar(seq))
+  }
+  alts <- if (is.na(alt) || alt == ".") character(0) else str_split(alt, ",")[[1]]
+  c(trim(ref), sapply(alts, trim))
+}
+
+# 3b. Motivo canônico: janela deslizante de tamanho 'period' mais frequente na REF
+get_canonical_motif <- function(seq, period) {
+  n <- nchar(seq)
+  if (n < period) return(NA_character_)
+  windows <- sapply(seq_len(n - period + 1),
+                    function(i) substr(seq, i, i + period - 1))
+  names(sort(table(windows), decreasing = TRUE))[1]
+}
+
+# 3c. Cobertura do motivo: testa todas as fases de inicio (0..period-1)
+#     e retorna a cobertura maxima — corrige o problema de alinhamento de fase
+motif_coverage <- function(seq, motif) {
+  period <- nchar(motif)
+  n      <- nchar(seq)
+  if (n < period) return(0)
+  best <- 0
+  for (phase in seq_len(period) - 1) {          # fase 0, 1, ..., period-1
+    matches <- 0L
+    for (i in seq(phase + 1, n - period + 1, by = period)) {
+      if (substr(seq, i, i + period - 1) == motif) matches <- matches + 1L
+    }
+    cov <- (matches * period) / n
+    if (cov > best) best <- cov
+  }
+  best
+}
+
+# 3d. Classificar loco pela cobertura do motivo dominante na regiao STR
+#   simple_perfect   : cobertura >= THRESH_PERFECT  (>= 0.90)
+#   simple_imperfect : cobertura >= THRESH_IMPERFECT (0.70 - 0.89)
+#   complex          : cobertura <  THRESH_IMPERFECT (< 0.70)
+#                      — estrutura interna heterogenea, candidato a exclusao
+# Ref: Chambers & MacAvoy (2000) Genetica 109:9-24
+classify_locus <- function(seq, period) {
+  motif    <- get_canonical_motif(seq, period)
+  if (is.na(motif)) return("undetermined")
+  coverage <- motif_coverage(seq, motif)
+  if      (coverage >= THRESH_PERFECT)   return("simple_perfect")
+  else if (coverage >= THRESH_IMPERFECT) return("simple_imperfect")
+  else                                   return("complex")
+}
+
+# 3e. Detectar homoplasia: pares de alelos com mesmo nchar mas sequencia diferente
+detect_homoplasy <- function(alleles) {
+  n <- length(alleles)
+  if (n < 2) return(FALSE)
+  sizes <- nchar(alleles)
+  for (i in seq_len(n - 1)) {
+    for (j in (i + 1):n) {
+      if (sizes[i] == sizes[j] && alleles[i] != alleles[j]) return(TRUE)
+    }
+  }
+  FALSE
+}
+
+count_homoplasy_pairs <- function(alleles) {
+  n <- length(alleles)
+  if (n < 2) return(0L)
+  sizes <- nchar(alleles)
+  count <- 0L
+  for (i in seq_len(n - 1)) {
+    for (j in (i + 1):n) {
+      if (sizes[i] == sizes[j] && alleles[i] != alleles[j]) count <- count + 1L
+    }
+  }
+  count
+}
+
+# 3f. Fracao de alelos com mutacao stepwise (diferenca de tamanho = multiplo de period)
+stepwise_fraction <- function(alleles, ref, period) {
+  alts <- alleles[alleles != ref]
+  if (length(alts) == 0) return(NA_real_)
+  diffs    <- abs(nchar(alts) - nchar(ref))
+  stepwise <- diffs %% period == 0
+  mean(stepwise)
+}
+```
+
+## 4. Calcular parâmetros por loco
+
+```{r secao_4, message=FALSE, warning=FALSE}
+cat(">> Analisando sequencias por loco...\n")
+
+results <- vcf_sel %>%
+  rowwise() %>%
+  mutate(
+    # alelos com bases flanqueantes removidas (usando ref_str e offset)
+    alleles      = list(get_alleles(ref, alt, offset, str_len)),
+    n_alleles    = length(alleles),
+
+    # motivo canonico e cobertura sobre a regiao STR (sem flanking)
+    motif        = get_canonical_motif(ref_str, period),
+    coverage     = motif_coverage(ref_str, motif),
+
+    # classificacao do loco
+    locus_type   = classify_locus(ref_str, period),
+
+    # amplitude alélica em unidades de repeticao
+    len_min      = min(nchar(alleles)),
+    len_max      = max(nchar(alleles)),
+    allelic_range_bp  = len_max - len_min,
+    allelic_range_rep = allelic_range_bp / period,
+
+    # numero de repeticoes do alelo referencia (sobre a regiao STR)
+    n_repeats_ref = nchar(ref_str) / period,
+
+    # homoplasia de tamanho
+    has_homoplasy     = detect_homoplasy(alleles),
+    n_homoplasy_pairs = count_homoplasy_pairs(alleles),
+
+    # fracao de mutacoes stepwise (alelo ref trimado = primeiro de alleles)
+    frac_stepwise = stepwise_fraction(alleles, alleles[1], period)
+  ) %>%
+  ungroup() %>%
+  select(-alleles)   # remover coluna lista antes de exportar
+
+cat(">> Concluido.\n")
+```
+
+## 5. Resumo
+
+```{r secao_5, message=FALSE, warning=FALSE}
+cat("\n── Resumo das sequencias ────────────────────────────────\n")
+
+cat("\nTipo de loco:\n")
+print(table(results$locus_type))
+
+cat("\nPeriodo (bp):\n")
+print(table(results$period))
+
+cat(sprintf("\nLocos com homoplasia de tamanho: %d / %d (%.1f%%)\n",
+            sum(results$has_homoplasy, na.rm = TRUE),
+            nrow(results),
+            100 * mean(results$has_homoplasy, na.rm = TRUE)))
+
+cat(sprintf("Amplitude alélica media: %.1f unidades de repeticao\n",
+            mean(results$allelic_range_rep, na.rm = TRUE)))
+
+cat(sprintf("Fracao media de mutacoes stepwise: %.3f\n",
+            mean(results$frac_stepwise, na.rm = TRUE)))
+
+cat("─────────────────────────────────────────────────────────\n")
+```
+
+## 6. Exportar tabela
+
+```{r secao_6, message=FALSE, warning=FALSE}
+write.csv(results,
+          file.path(OUT_DIR, "analise_sequencias_locos.csv"),
+          row.names = FALSE)
+cat(">> Exportado: analise_sequencias_locos.csv\n")
+```
+
+## 7. Gráficos
+
+```{r secao_7, message=FALSE, warning=FALSE}
+cat(">> Gerando graficos...\n")
+
+# 7a. Tipo de loco
+p1 <- results %>%
+  count(locus_type) %>%
+  ggplot(aes(x = reorder(locus_type, -n), y = n, fill = locus_type)) +
+  geom_col(show.legend = FALSE) +
+  geom_text(aes(label = n), vjust = -0.3, size = 3.5) +
+  scale_fill_manual(values = c("simple_perfect"   = "steelblue",
+                               "simple_imperfect" = "coral",
+                               "complex"          = "seagreen",
+                               "undetermined"     = "grey60")) +
+  labs(title = "STR locus classification",
+       x = "Locus type", y = "Number of loci") +
+  theme_classic()
+
+# 7b. Distribuicao por periodo
+p2 <- results %>%
+  count(period) %>%
+  mutate(period = factor(period)) %>%
+  ggplot(aes(x = period, y = n, fill = period)) +
+  geom_col(show.legend = FALSE) +
+  geom_text(aes(label = n), vjust = -0.3, size = 3.5) +
+  labs(title = "Repeat unit length distribution",
+       x = "Period (bp)", y = "Number of loci") +
+  theme_classic()
+
+# 7c. Cobertura do motivo
+p3 <- ggplot(results, aes(x = coverage, fill = locus_type)) +
+  geom_histogram(bins = 40, color = "white", position = "stack") +
+  geom_vline(xintercept = c(THRESH_IMPERFECT, THRESH_PERFECT),
+             linetype = "dashed", color = c("orange", "red")) +
+  scale_fill_manual(values = c("simple_perfect"   = "steelblue",
+                               "simple_imperfect" = "coral",
+                               "complex"          = "seagreen",
+                               "undetermined"     = "grey60")) +
+  labs(title = "Motif coverage in REF sequence",
+       x = "Coverage (proportion)", y = "Number of loci",
+       fill = "Locus type") +
+  theme_classic()
+
+# 7d. Amplitude alélica em unidades de repeticao
+p4 <- ggplot(results, aes(x = allelic_range_rep, fill = locus_type)) +
+  geom_histogram(bins = 30, color = "white") +
+  scale_fill_manual(values = c("simple_perfect"   = "steelblue",
+                               "simple_imperfect" = "coral",
+                               "complex"          = "seagreen",
+                               "undetermined"     = "grey60")) +
+  labs(title = "Allelic range (repeat units)",
+       x = "Allelic range (repeat units)", y = "Number of loci",
+       fill = "Locus type") +
+  theme_classic()
+
+# 7e. Homoplasia por tipo de loco
+p5 <- results %>%
+  group_by(locus_type) %>%
+  summarise(prop_homoplasy = mean(has_homoplasy, na.rm = TRUE),
+            .groups = "drop") %>%
+  ggplot(aes(x = locus_type, y = prop_homoplasy, fill = locus_type)) +
+  geom_col(show.legend = FALSE) +
+  scale_y_continuous(labels = scales::percent_format()) +
+  scale_fill_manual(values = c("simple_perfect"   = "steelblue",
+                               "simple_imperfect" = "coral",
+                               "complex"          = "seagreen",
+                               "undetermined"     = "grey60")) +
+  labs(title = "Size homoplasy rate by locus type",
+       x = "Locus type", y = "Proportion with homoplasy") +
+  theme_classic()
+
+# 7f. Fracao de mutacoes stepwise
+p6 <- ggplot(results, aes(x = frac_stepwise, fill = locus_type)) +
+  geom_histogram(bins = 20, color = "white") +
+  scale_fill_manual(values = c("simple_perfect"   = "steelblue",
+                               "simple_imperfect" = "coral",
+                               "complex"          = "seagreen",
+                               "undetermined"     = "grey60")) +
+  labs(title = "Fraction of stepwise mutations per locus",
+       x = "Fraction stepwise", y = "Number of loci",
+       fill = "Locus type") +
+  theme_classic()
+
+# Exibir individualmente
+print(p1); print(p2); print(p3); print(p4); print(p5); print(p6)
+
+# Salvar PDF
+pdf(file.path(OUT_DIR, "analise_sequencias_locos.pdf"), width = 12, height = 10)
+print((p1 | p2) / (p3 | p4) / (p5 | p6))
+dev.off()
+cat(">> PDF salvo: analise_sequencias_locos.pdf\n")
+```
+
+## 8. Funil de filtragem por sequência
+
+```{r secao_8, message=FALSE, warning=FALSE}
+cat("\n>> Aplicando filtros de sequencia...\n")
+
+funil_seq <- list()
+funil_seq[["0_entrada"]] <- nrow(results)
+
+# Filtro 1: remover homopolimeros (period == 1)
+s1 <- if (EXCL_PERIOD1) filter(results, period > 1) else results
+funil_seq[["1_period>1"]] <- nrow(s1)
+
+# Filtro 2: remover locos complex (cobertura do motivo < THRESH_IMPERFECT)
+s2 <- if (EXCL_COMPLEX) filter(s1, locus_type != "complex") else s1
+funil_seq[["2_not_complex"]] <- nrow(s2)
+
+# Filtro 3: remover locos com homoplasia de tamanho
+s3 <- if (EXCL_HOMOPLASY) filter(s2, !has_homoplasy) else s2
+funil_seq[["3_no_homoplasy"]] <- nrow(s3)
+
+# Filtro 4: fracao minima de mutacoes stepwise
+s4 <- filter(s3, is.na(frac_stepwise) | frac_stepwise >= THRESH_STEPWISE)
+funil_seq[["4_stepwise"]] <- nrow(s4)
+
+# Filtro 5: amplitude alélica maxima
+s5 <- filter(s4, allelic_range_rep <= THRESH_RANGE_MAX)
+funil_seq[["5_range"]] <- nrow(s5)
+
+locos_finais_seq <- s5
+
+# Tabela do funil
+funil_seq_df <- data.frame(
+  Etapa    = names(funil_seq),
+  Criterio = c(
+    "Input loci",
+    paste0("Period > 1 (no homopolymers)"),
+    paste0("Locus type != complex (motif coverage >= ", THRESH_IMPERFECT, ")"),
+    paste0("No size homoplasy"),
+    paste0("Stepwise fraction >= ", THRESH_STEPWISE),
+    paste0("Allelic range <= ", THRESH_RANGE_MAX, " repeat units")
+  ),
+  N_loci = unlist(funil_seq)
+)
+
+cat("\nSequence filtering funnel:\n")
+print(funil_seq_df)
+
+# Grafico do funil de sequencia
+p7 <- ggplot(funil_seq_df,
+             aes(x = factor(Etapa, levels = Etapa), y = N_loci)) +
+  geom_col(fill = "steelblue") +
+  geom_text(aes(label = N_loci), vjust = -0.3, size = 3.5) +
+  labs(title = "Sequence-based filtering funnel",
+       x = NULL, y = "Number of loci") +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+
+print(p7)
+
+pdf(file.path(OUT_DIR, "funil_sequencia.pdf"), width = 8, height = 5)
+print(p7)
+dev.off()
+
+# Exportar locos finais
+write.csv(locos_finais_seq,
+          file.path(OUT_DIR, "locos_finais_seq.csv"),
+          row.names = FALSE)
+
+write.csv(funil_seq_df,
+          file.path(OUT_DIR, "funil_sequencia.csv"),
+          row.names = FALSE)
+```
+
+## 9. Resumo final
+
+```{r secao_9, message=FALSE, warning=FALSE}
+cat("\n── Resumo final ─────────────────────────────────────────\n")
+cat(sprintf("Locos entrada (pos filtragem diversidade) : %d\n",
+            funil_seq[["0_entrada"]]))
+cat(sprintf("Locos apos filtragem por sequencia        : %d\n",
+            nrow(locos_finais_seq)))
+cat(sprintf("\nComposicao dos locos finais:\n"))
+print(table(locos_finais_seq$locus_type))
+cat(sprintf("\nPeriodo dos locos finais:\n"))
+print(table(locos_finais_seq$period))
+cat(sprintf("\nAmplitude alélica media : %.1f unidades de repeticao\n",
+            mean(locos_finais_seq$allelic_range_rep, na.rm = TRUE)))
+cat(sprintf("Cobertura do motivo media: %.3f\n",
+            mean(locos_finais_seq$coverage, na.rm = TRUE)))
+cat("─────────────────────────────────────────────────────────\n")
+cat("\nArquivos gerados:\n")
+cat("  analise_sequencias_locos.csv\n")
+cat("  locos_finais_seq.csv\n")
+cat("  funil_sequencia.csv\n")
+cat("  analise_sequencias_locos.pdf\n")
+cat("  funil_sequencia.pdf\n")
+cat(">> Concluido.\n")
+```
+
+## Observações de execução
+
+O script utiliza `OUT_DIR = "resultados_script_than"` para salvar as saídas. Certifique-se de que esse diretório exista antes da execução; se necessário, crie-o com `dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)`. Essa instrução não foi inserida no código original.
+
+O arquivo `locos_selecionados.csv` deve estar no caminho definido em `LOCI_FILE`, e o VCF deve estar no diretório de trabalho ou ter seu caminho ajustado em `VCF_FILE`.
