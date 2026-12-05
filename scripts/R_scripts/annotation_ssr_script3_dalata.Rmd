@@ -44,13 +44,13 @@ Section 4.1 reports raw annotations; Sections 5, 6, 7, and 10 report
 unique STRs, unless stated otherwise.
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(
-  echo    = TRUE,
-  warning = FALSE,
-  message = FALSE,
-  comment = "#>",
-  fig.align = "center"
-)
+knitr::opts_chunk$set(  # Define as opções padrão de todos os chunks do documento (função opts_chunk$set do pacote knitr)
+  echo    = TRUE,       # echo = TRUE: mostra o código no documento final
+  warning = FALSE,      # warning = FALSE: esconde os avisos (warnings) da saída
+  message = FALSE,      # message = FALSE: esconde as mensagens informativas da saída
+  comment = "#>",       # comment = "#>": prefixo que aparece antes de cada linha de resultado impresso
+  fig.align = "center"  # fig.align = "center": centraliza as figuras na página
+)                       # Fecha a chamada de knitr::opts_chunk$set
 ```
 
 ---
@@ -87,102 +87,102 @@ library(vcfR)
 ## 1.2 Configuration
 
 ```{r config}
-VCF_STR   <- "hipstr_post_dumpstr_filtered_mq1.vcf"
-GENOME_FA <- "genome.fasta"
-GTF_FILE  <- "mikado.loci.clean.step2.primaryTranscripts.gff3"
-PROM_UP   <- 2000
-PROM_DOWN <- 200
-OUT_DIR   <- "str_results"
-dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)
-OUT_TSV   <- file.path(OUT_DIR, "str_localized.tsv")
-OUT_EXCEL <- file.path(OUT_DIR, "str_localized.xlsx")
-OUT_SUMMARY_CSV <- file.path(OUT_DIR, "loc_summary.csv")
-TXDB_FILE <- file.path(OUT_DIR, "txdb.sqlite")
+VCF_STR   <- "hipstr_post_dumpstr_filtered_mq1.vcf"             # Nome do arquivo VCF com os STRs (o nome indica saída do HipSTR após filtragem com dumpSTR)
+GENOME_FA <- "genome.fasta"                                     # Nome do arquivo FASTA do genoma
+GTF_FILE  <- "mikado.loci.clean.step2.primaryTranscripts.gff3"  # Nome do arquivo de anotação em formato GFF3 (transcritos primários gerados pelo Mikado)
+PROM_UP   <- 2000                                               # Tamanho do promotor a montante do início do transcrito: 2000 pb
+PROM_DOWN <- 200                                                # Tamanho do promotor a jusante do início do transcrito: 200 pb
+OUT_DIR   <- "str_results"                                      # Nome da pasta onde os resultados serão salvos
+dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)     # Cria a pasta de saída; showWarnings = FALSE evita aviso se ela já existir e recursive = TRUE cria também pastas intermediárias
+OUT_TSV   <- file.path(OUT_DIR, "str_localized.tsv")            # Caminho do arquivo TSV de saída (file.path junta pasta e nome do arquivo)
+OUT_EXCEL <- file.path(OUT_DIR, "str_localized.xlsx")           # Caminho do arquivo Excel de saída
+OUT_SUMMARY_CSV <- file.path(OUT_DIR, "loc_summary.csv")        # Caminho do arquivo CSV com o resumo por cromossomo e região
+TXDB_FILE <- file.path(OUT_DIR, "txdb.sqlite")                  # Caminho do arquivo do banco TxDb (formato SQLite)
 ```
 
 # 2. Building the TxDb
 
 ```{r txdb}
-build_txdb <- function(genome_fa, gtf_file, txdb_file) {
+build_txdb <- function(genome_fa, gtf_file, txdb_file) {              # Define a função build_txdb, que recebe o FASTA, o arquivo de anotação e o caminho onde o TxDb será salvo
   # Index FASTA if needed
-  if (!file.exists(paste0(genome_fa, ".fai")))
-    indexFa(genome_fa)
-  fa <- FaFile(genome_fa)
-  on.exit(close(fa), add = TRUE)
-  open(fa)
-  fa_seqs <- seqnames(seqinfo(fa))
+  if (!file.exists(paste0(genome_fa, ".fai")))                        # Verifica se o índice do FASTA (arquivo com extensão .fai) não existe (! significa negação)
+    indexFa(genome_fa)                                                # Se não existe, cria o índice com indexFa
+  fa <- FaFile(genome_fa)                                             # Cria o objeto fa, que representa o FASTA indexado
+  on.exit(close(fa), add = TRUE)                                      # on.exit garante que o arquivo FASTA seja fechado ao final da função, mesmo que ocorra erro
+  open(fa)                                                            # Abre o FASTA
+  fa_seqs <- seqnames(seqinfo(fa))                                    # Guarda os nomes das sequências (cromossomos e contigs) presentes no FASTA
   # Return existing TxDb if already built
-  if (file.exists(txdb_file)) {
-    message("Existing TxDb found: ", txdb_file)
-    return(loadDb(txdb_file))
-  }
+  if (file.exists(txdb_file)) {                                       # Verifica se o arquivo do TxDb já existe
+    message("Existing TxDb found: ", txdb_file)                       # Mostra uma mensagem avisando que o TxDb existente será usado
+    return(loadDb(txdb_file))                                         # Carrega o TxDb salvo e o devolve (return encerra a função aqui)
+  }                                                                   # Fecha o if
   # Import GFF/GTF
-  fmt <- ifelse(grepl("\\.gff3?$", gtf_file, ignore.case = TRUE), "gff3", "gtf")
-  gr_full <- rtracklayer::import(gtf_file, format = fmt)
+  fmt <- ifelse(grepl("\\.gff3?$", gtf_file, ignore.case = TRUE), "gff3", "gtf")  # Define o formato do arquivo de anotação: "gff3" se o nome terminar em .gff ou .gff3 (grepl com expressão regular), senão "gtf"
+  gr_full <- rtracklayer::import(gtf_file, format = fmt)              # Importa a anotação para o objeto gr_full (um GRanges)
   # Filter contigs missing from the FASTA
-  gff_seqs    <- as.character(unique(seqnames(gr_full)))
-  missing_seq <- setdiff(gff_seqs, fa_seqs)
-  if (length(missing_seq) > 0) {
-    message(
-      length(missing_seq), " contigs in the GFF missing from the FASTA — removed: ",
-      paste(head(missing_seq, 5), collapse = ", "),
-      if (length(missing_seq) > 5) " ..."
-    )
-    gr_full <- gr_full[as.character(seqnames(gr_full)) %in% fa_seqs]
-    seqlevels(gr_full, pruning.mode = "coarse") <-
-      intersect(fa_seqs, seqlevels(gr_full))
-  }
-  seqinfo(gr_full) <- seqinfo(fa)[seqlevels(gr_full)]
-  message("Features retained: ", length(gr_full))
+  gff_seqs    <- as.character(unique(seqnames(gr_full)))              # Guarda os nomes das sequências presentes na anotação
+  missing_seq <- setdiff(gff_seqs, fa_seqs)                           # Encontra as sequências da anotação que não existem no FASTA (setdiff)
+  if (length(missing_seq) > 0) {                                      # Se houver alguma sequência faltando, executa o bloco abaixo
+    message(                                                          # Mostra uma mensagem composta pelas partes abaixo
+      length(missing_seq), " contigs in the GFF missing from the FASTA — removed: ",  # Número de contigs removidos e o texto explicativo
+      paste(head(missing_seq, 5), collapse = ", "),                   # Os 5 primeiros nomes dos contigs faltantes, separados por vírgula (head pega os primeiros)
+      if (length(missing_seq) > 5) " ..."                             # Acrescenta "..." se houver mais de 5 contigs faltantes
+    )                                                                 # Fecha o message
+    gr_full <- gr_full[as.character(seqnames(gr_full)) %in% fa_seqs]  # Mantém na anotação apenas as feições que estão em sequências presentes no FASTA (%in% testa pertencimento)
+    seqlevels(gr_full, pruning.mode = "coarse") <-                    # Redefine a lista de sequências da anotação; pruning.mode = "coarse" remove também as feições das sequências excluídas
+      intersect(fa_seqs, seqlevels(gr_full))                          # Nova lista: as sequências em comum entre o FASTA e a anotação (intersect)
+  }                                                                   # Fecha o if
+  seqinfo(gr_full) <- seqinfo(fa)[seqlevels(gr_full)]                 # Copia do FASTA as informações das sequências (como os tamanhos) para a anotação
+  message("Features retained: ", length(gr_full))                     # Mostra quantas feições foram mantidas
   # Build and save TxDb
-  txdb <- txdbmaker::makeTxDbFromGRanges(gr_full, taxonomyId = NA)
-  saveDb(txdb, txdb_file)
-  message("TxDb saved: ", txdb_file)
-  txdb
-}
-txdb <- build_txdb(GENOME_FA, GTF_FILE, TXDB_FILE)
-cat(sprintf(
-  "Genes: %d | Transcripts: %d | Exons: %d | CDS: %d\n",
-  length(genes(txdb)), length(transcripts(txdb)),
-  length(exons(txdb)), length(cds(txdb))
-))
+  txdb <- txdbmaker::makeTxDbFromGRanges(gr_full, taxonomyId = NA)    # Constrói o banco TxDb a partir do GRanges; taxonomyId = NA indica que não há identificador de espécie
+  saveDb(txdb, txdb_file)                                             # Salva o TxDb no arquivo indicado
+  message("TxDb saved: ", txdb_file)                                  # Mostra a mensagem de que o TxDb foi salvo
+  txdb                                                                # Última linha da função: o TxDb é o valor devolvido
+}                                                                     # Fecha a função
+txdb <- build_txdb(GENOME_FA, GTF_FILE, TXDB_FILE)                    # Executa a função e guarda o resultado em txdb
+cat(sprintf(                                                          # Imprime um resumo da anotação (cat mostra o texto e sprintf monta o texto com valores)
+  "Genes: %d | Transcripts: %d | Exons: %d | CDS: %d\n",              # Modelo do texto: %d marca onde entra um número inteiro; \n é quebra de linha
+  length(genes(txdb)), length(transcripts(txdb)),                     # Números de genes e de transcritos do TxDb
+  length(exons(txdb)), length(cds(txdb))                              # Números de éxons e de CDS (regiões codificantes) do TxDb
+))                                                                    # Fecha o sprintf e o cat
 ```
 
 # 3. Reading the VCF
 
 ```{r read_vcf}
-vcf <- readVcf(VCF_STR, genome = "custom")
-cat(sprintf("STRs: %d | Samples: %d\n", nrow(vcf), ncol(vcf)))
+vcf <- readVcf(VCF_STR, genome = "custom")                          # Lê o VCF de STRs com readVcf; genome = "custom" é o nome dado ao genoma
+cat(sprintf("STRs: %d | Samples: %d\n", nrow(vcf), ncol(vcf)))      # Imprime o número de STRs (linhas do VCF) e o número de amostras (colunas)
 # Allele length summary
-ref_len <- width(ref(vcf))
-alt_len <- vapply(alt(vcf), function(a) max(width(a)), integer(1))
-cat(sprintf(
-"REF — median: %d, max: %d\nALT — median: %d, max: %d\n",
-  median(ref_len), max(ref_len), median(alt_len), max(alt_len)
-))
+ref_len <- width(ref(vcf))                                          # Calcula o comprimento do alelo de referência (REF) de cada STR
+alt_len <- vapply(alt(vcf), function(a) max(width(a)), integer(1))  # Para cada STR, calcula o maior comprimento entre seus alelos alternativos (ALT); vapply exige que cada resultado seja um inteiro
+cat(sprintf(                                                        # Imprime um resumo dos comprimentos dos alelos
+"REF — median: %d, max: %d\nALT — median: %d, max: %d\n",           # Modelo do texto: mediana e máximo de REF, e mediana e máximo de ALT
+  median(ref_len), max(ref_len), median(alt_len), max(alt_len)      # Valores calculados que preenchem o modelo (median e max)
+))                                                                  # Fecha o sprintf e o cat
 ```
 
 ## 3.1 Seqlevels Harmonization
 
 ```{r seqlevels}
-harmonize_seqlevels <- function(vcf, txdb) {
-  vcf_seqs  <- seqlevels(vcf)
-  txdb_seqs <- seqlevels(txdb)
-  common    <- intersect(vcf_seqs, txdb_seqs)
+harmonize_seqlevels <- function(vcf, txdb) {                                # Define a função harmonize_seqlevels, que ajusta os nomes dos cromossomos do VCF para coincidirem com os do TxDb
+  vcf_seqs  <- seqlevels(vcf)                                               # Guarda os nomes das sequências do VCF
+  txdb_seqs <- seqlevels(txdb)                                              # Guarda os nomes das sequências do TxDb
+  common    <- intersect(vcf_seqs, txdb_seqs)                               # Calcula os nomes em comum entre os dois
   # Try removing the chr prefix if there is no direct match
-  if (length(common) == 0) {
-    message("No common contigs — trying chr prefix removal...")
-    vcf <- renameSeqlevels(vcf, setNames(sub("^[Cc]hr", "", vcf_seqs), vcf_seqs))
-    common <- intersect(seqlevels(vcf), txdb_seqs)
-  }
-  stopifnot("No common contigs between VCF and TxDb" = length(common) > 0)
-  cat(sprintf("Common contigs: %d\n", length(common)))
-  vcf <- vcf[as.character(seqnames(vcf)) %in% common]
-  seqlevels(vcf, pruning.mode = "coarse") <- common
-  cat(sprintf("STRs after filtering: %d\n", nrow(vcf)))
-  vcf
-}
-vcf <- harmonize_seqlevels(vcf, txdb)
+  if (length(common) == 0) {                                                # Se não há nenhum nome em comum, executa o bloco abaixo
+    message("No common contigs — trying chr prefix removal...")             # Mostra mensagem de que tentará remover o prefixo "chr"
+    vcf <- renameSeqlevels(vcf, setNames(sub("^[Cc]hr", "", vcf_seqs), vcf_seqs))  # Renomeia as sequências do VCF removendo "chr" ou "Chr" do início do nome (sub com expressão regular); setNames associa cada novo nome ao antigo
+    common <- intersect(seqlevels(vcf), txdb_seqs)                          # Recalcula os nomes em comum após a renomeação
+  }                                                                         # Fecha o if
+  stopifnot("No common contigs between VCF and TxDb" = length(common) > 0)  # Interrompe o script com mensagem de erro se ainda não houver nenhum nome em comum (stopifnot)
+  cat(sprintf("Common contigs: %d\n", length(common)))                      # Imprime o número de sequências em comum
+  vcf <- vcf[as.character(seqnames(vcf)) %in% common]                       # Mantém no VCF apenas os STRs que estão nas sequências em comum
+  seqlevels(vcf, pruning.mode = "coarse") <- common                         # Reduz a lista de sequências do VCF às em comum; pruning.mode = "coarse" remove as linhas das sequências excluídas
+  cat(sprintf("STRs after filtering: %d\n", nrow(vcf)))                     # Imprime o número de STRs que restaram
+  vcf                                                                       # Última linha da função: o VCF filtrado é o valor devolvido
+}                                                                           # Fecha a função
+vcf <- harmonize_seqlevels(vcf, txdb)                                       # Executa a função e substitui o objeto vcf pelo resultado
 ```
 
 ## 3.2 Unique STR Identifier (`STR_UID`)
@@ -195,21 +195,21 @@ unique per STR, we build here an ID based on the genomic position
 (`CHROM:START`), which is always unique.
 
 ```{r str_uid}
-n_dup_id <- sum(duplicated(rownames(vcf)))
-if (n_dup_id > 0) {
-  cat(sprintf(
-    "Warning: %d duplicated rownames(vcf) — STR_ID is not reliable for deduplication; using STR_UID (CHROM:START)\n",
-    n_dup_id
-  ))
-} else {
-  cat("rownames(vcf) are unique — no duplicates found.\n")
-}
+n_dup_id <- sum(duplicated(rownames(vcf)))                       # Conta quantos IDs do VCF (nomes das linhas) estão duplicados
+if (n_dup_id > 0) {                                              # Se houver IDs duplicados, executa o bloco abaixo
+  cat(sprintf(                                                   # Imprime um aviso
+    "Warning: %d duplicated rownames(vcf) — STR_ID is not reliable for deduplication; using STR_UID (CHROM:START)\n",  # Texto do aviso, com %d no lugar do número de duplicados
+    n_dup_id                                                     # Valor que preenche o %d
+  ))                                                             # Fecha o sprintf e o cat
+} else {                                                         # Caso contrário (else), executa o bloco abaixo
+  cat("rownames(vcf) are unique — no duplicates found.\n")       # Imprime que os IDs são únicos
+}                                                                # Fecha o else
 
-str_uid <- paste0(as.character(seqnames(vcf)), ":", start(vcf))
-stopifnot("STR_UID contains duplicates — check the VCF (repeated positions?)" =
-            !any(duplicated(str_uid)))
-cat(sprintf("Unique STR_UIDs: %d (should equal the total number of STRs: %d)\n",
-            length(unique(str_uid)), nrow(vcf)))
+str_uid <- paste0(as.character(seqnames(vcf)), ":", start(vcf))  # Cria o identificador único de cada STR no formato "cromossomo:posição inicial"
+stopifnot("STR_UID contains duplicates — check the VCF (repeated positions?)" =  # Interrompe o script com mensagem de erro se o identificador tiver duplicados
+            !any(duplicated(str_uid)))                           # Condição verificada: nenhum valor duplicado (! significa negação e any testa se algum é verdadeiro)
+cat(sprintf("Unique STR_UIDs: %d (should equal the total number of STRs: %d)\n",  # Imprime quantos identificadores únicos existem e o total de STRs, que devem ser iguais
+            length(unique(str_uid)), nrow(vcf)))                 # Valores que preenchem o texto: número de identificadores únicos e número de linhas do VCF
 ```
 
 # 4. locateVariants() — Regional Annotation {.tabset}
@@ -229,20 +229,20 @@ An STR at an exon-intron junction will receive multiple annotations (expected).
 ## 4.1 Execution
 
 ```{r locate}
-loc <- locateVariants(
-  query   = vcf,
-  subject = txdb,
-  region  = AllVariants(
-    promoter   = PromoterVariants(upstream = PROM_UP, downstream = PROM_DOWN),
-    intergenic = IntergenicVariants(upstream = 1e6L, downstream = 1e6L)
-  )
-)
-cat(sprintf(
-  "Annotations (STR x transcript x region): %d | Annotated STRs: %d\n",
-  length(loc), length(unique(loc$QUERYID))
-))
-cat("\n--- ANNOTATION distribution (not deduplicated; see Section 5.1 for unique STRs) ---\n")
-print(sort(table(loc$LOCATION), decreasing = TRUE))
+loc <- locateVariants(                                                          # Executa locateVariants, que localiza cada STR em relação às regiões do TxDb e guarda o resultado em loc
+  query   = vcf,                                                                # query: o objeto com os STRs do VCF
+  subject = txdb,                                                               # subject: a anotação (TxDb) usada como referência
+  region  = AllVariants(                                                        # region: pede todas as classes de região (AllVariants) com as configurações abaixo
+    promoter   = PromoterVariants(upstream = PROM_UP, downstream = PROM_DOWN),  # Define o promotor como a região de 2000 pb a montante e 200 pb a jusante do início do transcrito
+    intergenic = IntergenicVariants(upstream = 1e6L, downstream = 1e6L)         # Define a região intergênica considerando até 1.000.000 pb (1e6L, número inteiro) de cada lado dos genes
+  )                                                                             # Fecha o AllVariants
+)                                                                               # Fecha o locateVariants
+cat(sprintf(                                                                    # Imprime um resumo das anotações
+  "Annotations (STR x transcript x region): %d | Annotated STRs: %d\n",         # Modelo do texto: número de anotações e número de STRs anotados
+  length(loc), length(unique(loc$QUERYID))                                      # Número de anotações (linhas de loc) e número de STRs distintos (QUERYID é o índice do STR no VCF)
+))                                                                              # Fecha o sprintf e o cat
+cat("\n--- ANNOTATION distribution (not deduplicated; see Section 5.1 for unique STRs) ---\n")  # Imprime um título para a tabela seguinte
+print(sort(table(loc$LOCATION), decreasing = TRUE))                             # Conta as anotações por região (table) e ordena da maior para a menor (sort com decreasing = TRUE)
 ```
 
 *The numbers above count **annotations**, not STRs. Since an STR can
@@ -258,29 +258,29 @@ SSRs in the dataset (see Section 5.2).*
 ## 4.2 Results Table
 
 ```{r build_table}
-loc_df <- as.data.frame(loc, row.names = NULL) |>
-  dplyr::transmute(
-    CHROM    = seqnames,
-    START    = start,
-    END      = end,
-    STR_ID   = rownames(vcf)[QUERYID],   # original VCF ID — for reference/display only
-    STR_UID  = str_uid[QUERYID],          # unique identifier (CHROM:START) — use for dedup/counts
-    REF      = as.character(ref(vcf)[QUERYID]),
-    ALT      = vapply(alt(vcf)[QUERYID], function(a) {
-      paste(as.character(a), collapse = ",")
-    }, character(1)),
-    REF_LEN  = nchar(REF),
-    ALT_LEN  = nchar(sub(",.*", "", ALT)),
-    DELTA_BP = ALT_LEN - REF_LEN,
-    QUAL     = qual(vcf)[QUERYID],
-    FILTER   = as.character(filt(vcf)[QUERYID]),
-    GENE_ID  = as.character(GENEID),
-    TX_ID    = as.character(TXID),
-    LOCATION = as.character(LOCATION)
-  ) |>
-  dplyr::arrange(CHROM, START)
-cat(sprintf("Table: %d rows (annotations) × %d columns | %d STRs (STR_UID)\n",
-            nrow(loc_df), ncol(loc_df), dplyr::n_distinct(loc_df$STR_UID)))
+loc_df <- as.data.frame(loc, row.names = NULL) |>                               # Converte loc em data.frame (tabela) e envia com o pipe nativo |> para a próxima função
+  dplyr::transmute(                                                             # transmute cria as colunas abaixo e descarta todas as demais
+    CHROM    = seqnames,                                                        # CHROM: cromossomo
+    START    = start,                                                           # START: posição inicial
+    END      = end,                                                             # END: posição final
+    STR_ID   = rownames(vcf)[QUERYID],   # original VCF ID — for reference/display only  # STR_ID: ID original do VCF, de cada STR anotado (o comentário ao lado explica o uso)
+    STR_UID  = str_uid[QUERYID],          # unique identifier (CHROM:START) — use for dedup/counts  # STR_UID: identificador único CHROM:START (o comentário ao lado explica o uso)
+    REF      = as.character(ref(vcf)[QUERYID]),                                 # REF: sequência do alelo de referência como texto
+    ALT      = vapply(alt(vcf)[QUERYID], function(a) {                          # ALT: sequência(s) do alelo alternativo, montada com vapply para cada STR
+      paste(as.character(a), collapse = ",")                                    # Junta os alelos alternativos em um único texto, separados por vírgula
+    }, character(1)),                                                           # Fecha a função interna e indica que cada resultado é um único texto (character(1))
+    REF_LEN  = nchar(REF),                                                      # REF_LEN: número de letras da sequência de referência (nchar)
+    ALT_LEN  = nchar(sub(",.*", "", ALT)),                                      # ALT_LEN: tamanho do primeiro alelo ALT (sub remove tudo a partir da primeira vírgula)
+    DELTA_BP = ALT_LEN - REF_LEN,                                               # DELTA_BP: diferença de tamanho entre ALT e REF, em pb
+    QUAL     = qual(vcf)[QUERYID],                                              # QUAL: qualidade do registro no VCF
+    FILTER   = as.character(filt(vcf)[QUERYID]),                                # FILTER: resultado do filtro do VCF como texto
+    GENE_ID  = as.character(GENEID),                                            # GENE_ID: identificador do gene sobreposto
+    TX_ID    = as.character(TXID),                                              # TX_ID: identificador do transcrito sobreposto
+    LOCATION = as.character(LOCATION)                                           # LOCATION: região genômica em que o STR caiu
+  ) |>                                                                          # Fecha o transmute e envia o resultado adiante
+  dplyr::arrange(CHROM, START)                                                  # Ordena a tabela por cromossomo e posição inicial
+cat(sprintf("Table: %d rows (annotations) × %d columns | %d STRs (STR_UID)\n",  # Imprime o número de linhas (anotações), de colunas e de STRs distintos
+            nrow(loc_df), ncol(loc_df), dplyr::n_distinct(loc_df$STR_UID)))     # Valores do texto: linhas (nrow), colunas (ncol) e STRs distintos (n_distinct de STR_UID)
 ```
 
 # 5. Descriptive Statistics {.tabset}
@@ -292,125 +292,125 @@ transcripts it overlaps.
 ## 5.1 STRs by Region
 
 ```{r stats_region}
-region_unique <- loc_df |>
-  dplyr::distinct(STR_UID, LOCATION) |>
-  dplyr::count(LOCATION, name = "n_STRs") |>
-  dplyr::arrange(desc(n_STRs)) |>
-  dplyr::mutate(pct = n_STRs / sum(n_STRs))
+region_unique <- loc_df |>                                   # Cria a tabela region_unique a partir de loc_df
+  dplyr::distinct(STR_UID, LOCATION) |>                      # Mantém uma linha para cada combinação distinta de STR e região (distinct), eliminando duplicatas
+  dplyr::count(LOCATION, name = "n_STRs") |>                 # Conta quantos STRs há em cada região, na coluna n_STRs
+  dplyr::arrange(desc(n_STRs)) |>                            # Ordena do maior para o menor número de STRs
+  dplyr::mutate(pct = n_STRs / sum(n_STRs))                  # Cria a coluna pct, com a proporção de cada região no total
 
-kableExtra::kbl(
-  region_unique |> mutate(pct = scales::percent(pct, 0.1)),
-  col.names = c("Region", "STRs ≥ 1 annotation", "%"),
-  caption   = "STRs by genomic region"
-) |>
-  kableExtra::kable_styling(
-    bootstrap_options = c("striped", "hover", "condensed"),
-    full_width = FALSE
-  )
+kableExtra::kbl(                                             # Cria uma tabela formatada para o relatório (kbl)
+  region_unique |> mutate(pct = scales::percent(pct, 0.1)),  # Dados da tabela, com pct convertido em texto percentual com 1 casa decimal (scales::percent)
+  col.names = c("Region", "STRs ≥ 1 annotation", "%"),       # Nomes das colunas exibidos na tabela
+  caption   = "STRs by genomic region"                       # Título da tabela
+) |>                                                         # Fecha o kbl e envia a tabela para a função de estilo
+  kableExtra::kable_styling(                                 # Aplica o estilo da tabela
+    bootstrap_options = c("striped", "hover", "condensed"),  # Linhas listradas, destaque ao passar o mouse e espaçamento compacto
+    full_width = FALSE                                       # Tabela com largura ajustada ao conteúdo (não ocupa a página inteira)
+  )                                                          # Fecha o kable_styling
 ```
 
 ## 5.2 Multi-region Overlap
 
 ```{r stats_overlap}
-multi <- loc_df |>
-  dplyr::group_by(STR_UID) |>
-  dplyr::summarise(n_regioes = n_distinct(LOCATION), .groups = "drop") |>
-  dplyr::count(n_regioes, name = "n_STRs") |>
-  dplyr::mutate(pct = scales::percent(n_STRs / sum(n_STRs), 0.1))
+multi <- loc_df |>                                                         # Cria a tabela multi a partir de loc_df
+  dplyr::group_by(STR_UID) |>                                              # Agrupa as linhas por STR
+  dplyr::summarise(n_regioes = n_distinct(LOCATION), .groups = "drop") |>  # Para cada STR, conta em quantas regiões distintas ele aparece (n_regioes)
+  dplyr::count(n_regioes, name = "n_STRs") |>                              # Conta quantos STRs têm 1 região, 2 regiões etc., na coluna n_STRs
+  dplyr::mutate(pct = scales::percent(n_STRs / sum(n_STRs), 0.1))          # Cria a coluna pct, com o percentual de cada grupo em texto com 1 casa decimal
 
-cat(sprintf(
-  "In 1 region: %d | In 2+ regions: %d\n",
-  sum(multi$n_STRs[multi$n_regioes == 1]),
-  sum(multi$n_STRs[multi$n_regioes > 1])
-))
+cat(sprintf(                                                               # Imprime o resumo da sobreposição entre regiões
+  "In 1 region: %d | In 2+ regions: %d\n",                                 # Modelo do texto: STRs em 1 região e STRs em 2 ou mais regiões
+  sum(multi$n_STRs[multi$n_regioes == 1]),                                 # Soma dos STRs que aparecem em exatamente 1 região
+  sum(multi$n_STRs[multi$n_regioes > 1])                                   # Soma dos STRs que aparecem em mais de 1 região
+))                                                                         # Fecha o sprintf e o cat
 ```
 
 ## 5.3 Motif Extraction from the INFO Field
 
 ```{r}
-library(vcfR)
+library(vcfR)                                                                 # Carrega o vcfR (já carregado no início; repetido aqui)
 
-vcfr_obj  <- vcfR::read.vcfR(VCF_STR, verbose = FALSE)
-vcfr_uid  <- paste0(vcfr_obj@fix[, "CHROM"], ":", vcfr_obj@fix[, "POS"])
+vcfr_obj  <- vcfR::read.vcfR(VCF_STR, verbose = FALSE)                        # Lê o mesmo VCF com o vcfR, sem mostrar mensagens (verbose = FALSE)
+vcfr_uid  <- paste0(vcfr_obj@fix[, "CHROM"], ":", vcfr_obj@fix[, "POS"])      # Cria o identificador CHROM:POS de cada STR com as colunas fixas do VCF (@fix)
 
-stopifnot("STR_UID (vcfR) contains duplicates" = !any(duplicated(vcfr_uid)))
+stopifnot("STR_UID (vcfR) contains duplicates" = !any(duplicated(vcfr_uid)))  # Interrompe o script com mensagem de erro se o identificador tiver duplicados
 
-info_raw <- vcfr_obj@fix[, "INFO"]
+info_raw <- vcfr_obj@fix[, "INFO"]                                            # Guarda a coluna INFO do VCF, onde estão os campos extras de cada STR
 
-period_df <- tibble::tibble(
-  STR_UID = vcfr_uid,
-  PERIOD  = as.integer(stringr::str_extract(info_raw, "(?<=PERIOD=)[0-9]+"))
-) |>
-  dplyr::mutate(
-    MOTIF_CLASS = dplyr::case_when(
-      PERIOD == 1 ~ "mono",
-      PERIOD == 2 ~ "di",
-      PERIOD == 3 ~ "tri",
-      PERIOD == 4 ~ "tetra",
-      PERIOD == 5 ~ "penta",
-      PERIOD == 6 ~ "hexa",
-      PERIOD == 7 ~ "hepta",
-      PERIOD == 8 ~ "octa",
-      PERIOD == 9 ~ "nona",
-      TRUE ~ NA_character_
-    ),
-    MOTIF_CLASS = factor(MOTIF_CLASS,
-                          levels = c("mono","di","tri","tetra","penta","hexa","hepta", "octa", "nona"))
-  )
+period_df <- tibble::tibble(                                                  # Cria uma tabela (tibble) chamada period_df
+  STR_UID = vcfr_uid,                                                         # STR_UID: identificador do STR
+  PERIOD  = as.integer(stringr::str_extract(info_raw, "(?<=PERIOD=)[0-9]+"))  # PERIOD: número extraído do campo INFO logo depois de "PERIOD=" (expressão regular) e convertido para inteiro (tamanho da unidade repetida)
+) |>                                                                          # Fecha o tibble e envia o resultado para o mutate
+  dplyr::mutate(                                                              # mutate cria colunas novas
+    MOTIF_CLASS = dplyr::case_when(                                           # MOTIF_CLASS: classe do motivo, definida pela função case_when
+      PERIOD == 1 ~ "mono",                                                   # Se PERIOD é 1, a classe é mono
+      PERIOD == 2 ~ "di",                                                     # Se PERIOD é 2, a classe é di
+      PERIOD == 3 ~ "tri",                                                    # Se PERIOD é 3, a classe é tri
+      PERIOD == 4 ~ "tetra",                                                  # Se PERIOD é 4, a classe é tetra
+      PERIOD == 5 ~ "penta",                                                  # Se PERIOD é 5, a classe é penta
+      PERIOD == 6 ~ "hexa",                                                   # Se PERIOD é 6, a classe é hexa
+      PERIOD == 7 ~ "hepta",                                                  # Se PERIOD é 7, a classe é hepta
+      PERIOD == 8 ~ "octa",                                                   # Se PERIOD é 8, a classe é octa
+      PERIOD == 9 ~ "nona",                                                   # Se PERIOD é 9, a classe é nona
+      TRUE ~ NA_character_                                                    # Qualquer outro valor (ou ausência) vira NA (valor ausente)
+    ),                                                                        # Fecha o case_when
+    MOTIF_CLASS = factor(MOTIF_CLASS,                                         # Transforma MOTIF_CLASS em fator, fixando a ordem das classes
+                          levels = c("mono","di","tri","tetra","penta","hexa","hepta", "octa", "nona"))  # Lista de classes em ordem, de mono a nona
+  )                                                                           # Fecha o factor e o mutate
 ```
 
 
 # 6. Visualizations {.tabset}
 
 ```{r palette, include=FALSE}
-location_pal <- c(
-  coding     = "#E6393A",
-  spliceSite = "#003399",
-  fiveUTR    = "#4DAF4A",
-  threeUTR   = "#F5C400",
-  intron     = "#984EA3",
-  promoter   = "#A65628",
-  intergenic = "#999999"
-)
+location_pal <- c(                                                           # Cria o vetor de cores por região genômica (cada nome recebe um código de cor)
+  coding     = "#E6393A",                                                    # Cor da região coding (CDS)
+  spliceSite = "#003399",                                                    # Cor da região spliceSite
+  fiveUTR    = "#4DAF4A",                                                    # Cor da região fiveUTR
+  threeUTR   = "#F5C400",                                                    # Cor da região threeUTR
+  intron     = "#984EA3",                                                    # Cor da região intron
+  promoter   = "#A65628",                                                    # Cor da região promoter
+  intergenic = "#999999"                                                     # Cor da região intergenic
+)                                                                            # Fecha o vetor
 
-theme_publication <- function(base_size = 12, base_family = "sans") {
-  theme_foundation(base_size = base_size, base_family = base_family) +
-  theme(
-    plot.background   = element_rect(fill = "white", colour = NA),
-    panel.background  = element_rect(fill = "white", colour = NA),
-    panel.border      = element_rect(colour = "black", fill = NA, linewidth = 0.6),
-    panel.grid.major  = element_line(colour = "#E8E8E8", linewidth = 0.35),
-    panel.grid.minor  = element_blank(),
-    axis.line         = element_blank(),
-    axis.ticks        = element_line(colour = "black", linewidth = 0.4),
-    axis.ticks.length = unit(2.5, "pt"),
-    axis.text         = element_text(colour = "black", size = rel(0.88)),
-    axis.title        = element_text(colour = "black", size = rel(0.95),
-                                     margin = margin(t = 4, r = 4)),
-    plot.title    = element_text(
-      face = "bold", size = rel(1.08),
-      colour = "black", hjust = 0,
-      margin = margin(b = 3)
-    ),
-    plot.subtitle = element_text(
-      size = rel(0.85), colour = "#444444",
-      hjust = 0, margin = margin(b = 8)
-    ),
-    plot.caption  = element_text(
-      size = rel(0.75), colour = "#666666",
-      hjust = 1, margin = margin(t = 6)
-    ),
-    plot.margin   = margin(14, 16, 10, 12),
-    legend.background  = element_rect(fill = "white", colour = NA),
-    legend.key         = element_rect(fill = "white", colour = NA),
-    legend.key.size    = unit(10, "pt"),
-    legend.text        = element_text(size = rel(0.82)),
-    legend.title       = element_text(face = "bold", size = rel(0.88)),
-    legend.position    = "right",
-    strip.background = element_rect(fill = "#F2F2F2", colour = "black", linewidth = 0.5),
-    strip.text       = element_text(face = "bold", size = rel(0.88))
-  )
-}
+theme_publication <- function(base_size = 12, base_family = "sans") {        # Define a função theme_publication, um tema de gráfico próprio, com tamanho base e família de fonte ajustáveis
+  theme_foundation(base_size = base_size, base_family = base_family) +       # Parte do tema base theme_foundation (pacote ggthemes) e soma ajustes com +
+  theme(                                                                     # Abre os ajustes finos de aparência
+    plot.background   = element_rect(fill = "white", colour = NA),           # Fundo geral do gráfico branco, sem borda
+    panel.background  = element_rect(fill = "white", colour = NA),           # Fundo do painel branco, sem borda
+    panel.border      = element_rect(colour = "black", fill = NA, linewidth = 0.6),  # Borda do painel preta, sem preenchimento, linha de espessura 0,6
+    panel.grid.major  = element_line(colour = "#E8E8E8", linewidth = 0.35),  # Linhas de grade principais em cinza claro
+    panel.grid.minor  = element_blank(),                                     # Remove as linhas de grade secundárias
+    axis.line         = element_blank(),                                     # Remove as linhas dos eixos
+    axis.ticks        = element_line(colour = "black", linewidth = 0.4),     # Marcas (ticks) dos eixos pretas
+    axis.ticks.length = unit(2.5, "pt"),                                     # Comprimento das marcas dos eixos: 2,5 pontos
+    axis.text         = element_text(colour = "black", size = rel(0.88)),    # Texto dos eixos preto, com tamanho relativo de 88% (rel) do tamanho base
+    axis.title        = element_text(colour = "black", size = rel(0.95),     # Título dos eixos preto, com tamanho relativo de 95% do tamanho base
+                                     margin = margin(t = 4, r = 4)),         # Margens do título dos eixos (t = topo, r = direita)
+    plot.title    = element_text(                                            # Título do gráfico
+      face = "bold", size = rel(1.08),                                       # Negrito e tamanho relativo de 108%
+      colour = "black", hjust = 0,                                           # Cor preta e alinhamento à esquerda (hjust = 0)
+      margin = margin(b = 3)                                                 # Margem inferior de 3 pontos
+    ),                                                                       # Fecha o título
+    plot.subtitle = element_text(                                            # Subtítulo do gráfico
+      size = rel(0.85), colour = "#444444",                                  # Tamanho relativo de 85% e cor cinza escuro
+      hjust = 0, margin = margin(b = 8)                                      # Alinhado à esquerda, com margem inferior de 8 pontos
+    ),                                                                       # Fecha o subtítulo
+    plot.caption  = element_text(                                            # Nota de rodapé do gráfico
+      size = rel(0.75), colour = "#666666",                                  # Tamanho relativo de 75% e cor cinza
+      hjust = 1, margin = margin(t = 6)                                      # Alinhada à direita (hjust = 1), com margem superior de 6 pontos
+    ),                                                                       # Fecha a nota de rodapé
+    plot.margin   = margin(14, 16, 10, 12),                                  # Margens do gráfico (topo, direita, base e esquerda)
+    legend.background  = element_rect(fill = "white", colour = NA),          # Fundo da legenda branco, sem borda
+    legend.key         = element_rect(fill = "white", colour = NA),          # Fundo dos quadradinhos da legenda branco, sem borda
+    legend.key.size    = unit(10, "pt"),                                     # Tamanho dos quadradinhos da legenda: 10 pontos
+    legend.text        = element_text(size = rel(0.82)),                     # Texto da legenda com tamanho relativo de 82%
+    legend.title       = element_text(face = "bold", size = rel(0.88)),      # Título da legenda em negrito, com tamanho relativo de 88%
+    legend.position    = "right",                                            # Legenda posicionada à direita
+    strip.background = element_rect(fill = "#F2F2F2", colour = "black", linewidth = 0.5),  # Fundo dos títulos dos painéis (strip) cinza claro, com borda preta
+    strip.text       = element_text(face = "bold", size = rel(0.88))         # Texto dos títulos dos painéis em negrito, com tamanho relativo de 88%
+  )                                                                          # Fecha o theme
+}                                                                            # Fecha a função theme_publication
 ```
 
 ## 6.1 STR Distribution by Chromosome
@@ -421,157 +421,157 @@ cells is checked against the total number of unique STRs from Section
 deduplication.
 
 ```{r chrom_summary}
-loc_summary <- loc_df |>
-  dplyr::distinct(CHROM, STR_UID, LOCATION) |>
-  dplyr::count(CHROM, LOCATION) |>
-  tidyr::pivot_wider(names_from = LOCATION, values_from = n, values_fill = 0)
+loc_summary <- loc_df |>                                                       # Cria a tabela loc_summary a partir de loc_df
+  dplyr::distinct(CHROM, STR_UID, LOCATION) |>                                 # Mantém uma linha para cada combinação distinta de cromossomo, STR e região
+  dplyr::count(CHROM, LOCATION) |>                                             # Conta os STRs por cromossomo e região (coluna n)
+  tidyr::pivot_wider(names_from = LOCATION, values_from = n, values_fill = 0)  # Transforma em tabela larga (pivot_wider): uma coluna para cada região e valor 0 onde não há STR
 
 # --- Sanity check: total must match the unique STRs total (5.1) ---
-total_por_chrom  <- sum(dplyr::select(loc_summary, -CHROM))
-total_por_regiao <- sum(region_unique$n_STRs)
+total_por_chrom  <- sum(dplyr::select(loc_summary, -CHROM))                    # Soma todas as células de contagem de loc_summary (select com -CHROM exclui a coluna do cromossomo)
+total_por_regiao <- sum(region_unique$n_STRs)                                  # Soma os STRs únicos de cada região da tabela region_unique
 
-cat(sprintf(
-  "loc_summary total (by chromosome): %d | region_unique total (5.1): %d | %s\n",
-  total_por_chrom, total_por_regiao,
-  if (total_por_chrom == total_por_regiao) "OK — totals match" else "MISMATCH — investigate"
-))
+cat(sprintf(                                                                   # Imprime o resultado da conferência
+  "loc_summary total (by chromosome): %d | region_unique total (5.1): %d | %s\n",  # Modelo do texto: os dois totais e o resultado da comparação
+  total_por_chrom, total_por_regiao,                                           # Valores dos dois totais
+  if (total_por_chrom == total_por_regiao) "OK — totals match" else "MISMATCH — investigate"  # Resultado da comparação: escreve "OK" se os totais forem iguais e "MISMATCH" se forem diferentes
+))                                                                             # Fecha o sprintf e o cat
 
-write.csv(loc_summary, "loc_summary_test.csv", row.names = FALSE)
-cat(sprintf("Saved: %s\n", OUT_SUMMARY_CSV))
+write.csv(loc_summary, "loc_summary_test.csv", row.names = FALSE)              # Salva loc_summary em CSV sem os números das linhas; atenção: o arquivo gravado se chama loc_summary_test.csv
+cat(sprintf("Saved: %s\n", OUT_SUMMARY_CSV))                                   # Imprime o valor de OUT_SUMMARY_CSV (loc_summary.csv na pasta de saída), que é um nome diferente do arquivo gravado na linha anterior
 ```
 
 ## 6.2 Distribution by Region
 
 ```{r plot_region, fig.width=8, fig.height=5}
-region_unique |>
-  dplyr::mutate(LOCATION = fct_reorder(LOCATION, n_STRs)) |>
-  ggplot(aes(LOCATION, n_STRs, fill = LOCATION)) +
-  geom_col(
-    width = 0.65,
-    show.legend = FALSE,
-    colour = "white",
-    linewidth = 0.25
-  ) +
-  geom_text(
-    aes(label = sprintf("%d  (%.1f%%)", n_STRs, pct * 100)),
-    hjust    = -0.08,
-    size     = 3.1,
-    fontface = "plain",
-    colour   = "black"
-  ) +
-  scale_fill_manual(values = location_pal) +
-  scale_y_continuous(
-    expand = expansion(mult = c(0, 0.22)),
-    labels = scales::comma
-  ) +
-  coord_flip() +
-  labs(
-    title    = "Microsatellites by Genomic Region",
-    subtitle = sprintf(
-      "locateVariants()  \u2022  %d SSRs with ≥ 1 annotation  \u2022  categories not mutually exclusive",
-      dplyr::n_distinct(loc_df$STR_UID)
-    ),
-    x        = NULL,
-    y        = "Number of STRs",
-    caption  = "Regions ordered by ascending count"
-  ) +
-  theme_publication(base_size = 12) +
-  theme(
-    panel.grid.major.y = element_blank(),
-    panel.grid.major.x = element_line(colour = "#E8E8E8", linewidth = 0.35)
-  )
+region_unique |>                                                             # Começa pela tabela region_unique e envia com o pipe nativo para a próxima função
+  dplyr::mutate(LOCATION = fct_reorder(LOCATION, n_STRs)) |>                 # Reordena o fator LOCATION pelo número de STRs (fct_reorder), para ordenar as barras
+  ggplot(aes(LOCATION, n_STRs, fill = LOCATION)) +                           # Inicia o gráfico: região no eixo x, número de STRs no eixo y e cor de preenchimento por região
+  geom_col(                                                                  # Adiciona as barras
+    width = 0.65,                                                            # Largura das barras
+    show.legend = FALSE,                                                     # Não mostra legenda (a cor já está no eixo)
+    colour = "white",                                                        # Borda branca
+    linewidth = 0.25                                                         # Espessura da borda
+  ) +                                                                        # Fecha o geom_col
+  geom_text(                                                                 # Adiciona textos ao lado das barras
+    aes(label = sprintf("%d  (%.1f%%)", n_STRs, pct * 100)),                 # Texto: número de STRs e percentual com 1 casa decimal (sprintf)
+    hjust    = -0.08,                                                        # Desloca o texto horizontalmente, para fora da ponta da barra
+    size     = 3.1,                                                          # Tamanho do texto
+    fontface = "plain",                                                      # Estilo da fonte: normal
+    colour   = "black"                                                       # Cor do texto
+  ) +                                                                        # Fecha o geom_text
+  scale_fill_manual(values = location_pal) +                                 # Aplica as cores de location_pal
+  scale_y_continuous(                                                        # Configura o eixo y contínuo
+    expand = expansion(mult = c(0, 0.22)),                                   # Sem folga embaixo e 22% de folga em cima, para caber o texto
+    labels = scales::comma                                                   # Números do eixo com separador de milhar
+  ) +                                                                        # Fecha o scale_y_continuous
+  coord_flip() +                                                             # Inverte os eixos (barras horizontais)
+  labs(                                                                      # Define os textos do gráfico
+    title    = "Microsatellites by Genomic Region",                          # Título do gráfico
+    subtitle = sprintf(                                                      # Subtítulo montado com sprintf
+      "locateVariants()  \u2022  %d SSRs with ≥ 1 annotation  \u2022  categories not mutually exclusive",  # Modelo do texto: o código \u2022 insere uma bolinha (•) e %d marca onde entra o número de SSRs
+      dplyr::n_distinct(loc_df$STR_UID)                                      # Número de STRs distintos (n_distinct de STR_UID)
+    ),                                                                       # Fecha o sprintf
+    x        = NULL,                                                         # Sem título no eixo x
+    y        = "Number of STRs",                                             # Título do eixo y
+    caption  = "Regions ordered by ascending count"                          # Nota de rodapé
+  ) +                                                                        # Fecha o labs
+  theme_publication(base_size = 12) +                                        # Aplica o tema theme_publication, definido antes, com tamanho base 12
+  theme(                                                                     # Ajustes adicionais de aparência
+    panel.grid.major.y = element_blank(),                                    # Remove as linhas de grade principais do eixo y
+    panel.grid.major.x = element_line(colour = "#E8E8E8", linewidth = 0.35)  # Linhas de grade principais do eixo x em cinza claro
+  )                                                                          # Fecha o theme
 ```
 
 ## 6.2.1 Distribution by Region and Repeat Motif
 
 ```{r}
-motif_all_regions <- loc_df |>
-  dplyr::distinct(STR_UID, LOCATION) |>
-  dplyr::left_join(period_df, by = "STR_UID") |>
-  dplyr::filter(!is.na(MOTIF_CLASS)) |>
-  dplyr::count(LOCATION, MOTIF_CLASS, .drop = FALSE, name = "n_STRs") |>
-  dplyr::group_by(LOCATION) |>
-  dplyr::mutate(pct = n_STRs / sum(n_STRs)) |>
-  dplyr::ungroup()
+motif_all_regions <- loc_df |>                                                 # Cria a tabela motif_all_regions a partir de loc_df
+  dplyr::distinct(STR_UID, LOCATION) |>                                        # Mantém uma linha para cada combinação distinta de STR e região
+  dplyr::left_join(period_df, by = "STR_UID") |>                               # Acrescenta a classe do motivo de cada STR (left_join com period_df pelo STR_UID)
+  dplyr::filter(!is.na(MOTIF_CLASS)) |>                                        # Remove os STRs sem classe de motivo (is.na testa valor ausente)
+  dplyr::count(LOCATION, MOTIF_CLASS, .drop = FALSE, name = "n_STRs") |>       # Conta STRs por região e classe; .drop = FALSE mantém as combinações com zero
+  dplyr::group_by(LOCATION) |>                                                 # Agrupa por região
+  dplyr::mutate(pct = n_STRs / sum(n_STRs)) |>                                 # Cria a coluna pct, com a proporção de cada classe dentro da região
+  dplyr::ungroup()                                                             # Remove o agrupamento
 
-motif_pal <- c(
-  mono   = "#66C2A5",
-  di     = "#FC8D62",
-  tri    = "#8DA0CB",
-  tetra  = "#E78AC3",
-  penta  = "#A6D854",
-  hexa   = "#FFD92F",
-  hepta  = "#E5C494",
-  octa   = "#B3B3B3",
-  nona   = "darkred"
-)
+motif_pal <- c(                                                                # Cria o vetor de cores por classe de motivo
+  mono   = "#66C2A5",                                                          # Cor de mono
+  di     = "#FC8D62",                                                          # Cor de di
+  tri    = "#8DA0CB",                                                          # Cor de tri
+  tetra  = "#E78AC3",                                                          # Cor de tetra
+  penta  = "#A6D854",                                                          # Cor de penta
+  hexa   = "#FFD92F",                                                          # Cor de hexa
+  hepta  = "#E5C494",                                                          # Cor de hepta
+  octa   = "#B3B3B3",                                                          # Cor de octa
+  nona   = "darkred"                                                           # Cor de nona
+)                                                                              # Fecha o vetor
 
-motif_all_regions |>
-  ggplot(aes(MOTIF_CLASS, n_STRs, fill = MOTIF_CLASS)) +
-  geom_col(width = 0.7, colour = "white", linewidth = 0.25) +
-  scale_fill_manual(values = motif_pal, name = "Motif class", drop = FALSE) +
-  scale_y_continuous(expand = expansion(mult = c(0, 0.08)), labels = scales::comma) +
-  facet_wrap(~ LOCATION, scales = "free_y", ncol = 3) +
-  labs(
-    title    = "SSRs by Repeat Motif Class, across Genomic Regions",
-    subtitle = "locateVariants() regions \u00d7 HipSTR PERIOD (vcfR-extracted) \u2022 SSRs with ≥ 1 annotation",
-    x = NULL,
-    y = "Number of STRs"
-  ) +
-  theme_publication(base_size = 11) +
-  theme(
-    panel.grid.major.x = element_blank(),
-    axis.text.x         = element_blank(),
-    axis.ticks.x         = element_blank(),
-    strip.text           = element_text(face = "bold"),
-    legend.position       = "right"
-  )
+motif_all_regions |>                                                           # Começa pela tabela motif_all_regions e envia com o pipe nativo
+  ggplot(aes(MOTIF_CLASS, n_STRs, fill = MOTIF_CLASS)) +                       # Inicia o gráfico: classe do motivo no eixo x, número de STRs no eixo y e preenchimento pela classe
+  geom_col(width = 0.7, colour = "white", linewidth = 0.25) +                  # Adiciona as barras, com largura 0,7 e borda branca fina
+  scale_fill_manual(values = motif_pal, name = "Motif class", drop = FALSE) +  # Aplica as cores de motif_pal e o título da legenda; drop = FALSE mantém na legenda as classes sem dados
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08)), labels = scales::comma) +  # Configura o eixo y: 8% de folga em cima e números com separador de milhar
+  facet_wrap(~ LOCATION, scales = "free_y", ncol = 3) +                        # Divide em um painel por região (facet_wrap), com escala do eixo y livre em cada painel e 3 colunas
+  labs(                                                                        # Define os textos do gráfico
+    title    = "SSRs by Repeat Motif Class, across Genomic Regions",           # Título do gráfico
+    subtitle = "locateVariants() regions \u00d7 HipSTR PERIOD (vcfR-extracted) \u2022 SSRs with ≥ 1 annotation",  # Subtítulo; \u00d7 insere o símbolo de multiplicação (×) e \u2022 uma bolinha (•)
+    x = NULL,                                                                  # Sem título no eixo x
+    y = "Number of STRs"                                                       # Título do eixo y
+  ) +                                                                          # Fecha o labs
+  theme_publication(base_size = 11) +                                          # Aplica o tema theme_publication com tamanho base 11
+  theme(                                                                       # Ajustes adicionais de aparência
+    panel.grid.major.x = element_blank(),                                      # Remove as linhas de grade principais do eixo x
+    axis.text.x         = element_blank(),                                     # Remove o texto do eixo x
+    axis.ticks.x         = element_blank(),                                    # Remove as marcas do eixo x
+    strip.text           = element_text(face = "bold"),                        # Texto dos títulos dos painéis em negrito
+    legend.position       = "right"                                            # Legenda à direita
+  )                                                                            # Fecha o theme
 ```
 
 ## 6.3 Chromosomal Distribution
 
 ```{r plot_chrom, fig.width=11, fig.height=4.5}
-loc_df |>
-  dplyr::distinct(CHROM, STR_UID, LOCATION) |>
-  dplyr::count(CHROM, LOCATION) |>
-  dplyr::mutate(
-    CHROM    = fct_reorder(CHROM, n, sum, .desc = TRUE),
-    LOCATION = factor(LOCATION, levels = names(location_pal))
-  ) |>
-  ggplot(aes(CHROM, n, fill = LOCATION)) +
-  geom_col(
-    width     = 0.72,
-    colour    = "white",
-    linewidth = 0.25
-  ) +
-  scale_fill_manual(
-    values = location_pal,
-    name   = "Genomic region",
-    guide  = guide_legend(
-      keywidth  = unit(9, "pt"),
-      keyheight = unit(9, "pt"),
-      ncol      = 1
-    )
-  ) +
-  scale_y_continuous(
-    expand = expansion(mult = c(0, 0.05)),
-    labels = scales::comma
-  ) +
-  labs(
-    title   = "SSRs with ≥ 1 annotation by Chromosome and Genomic Region",
-    subtitle = sprintf(
-      "locateVariants()  \u2022  %d SSRs with ≥ 1 annotation  \u2022  categories not mutually exclusive",
-      dplyr::n_distinct(loc_df$STR_UID)
-    ),
-    x       = NULL,
-    y       = "Number of STRs",
-    caption = "Chromosomes ordered by descending total count."
-  ) +
-  theme_publication(base_size = 11) +
-  theme(
-    axis.text.x     = element_text(angle = 45, hjust = 1, vjust = 1),
-    legend.position = "right"
-  )
+loc_df |>                                                                   # Começa pela tabela loc_df e envia com o pipe nativo
+  dplyr::distinct(CHROM, STR_UID, LOCATION) |>                              # Mantém uma linha para cada combinação distinta de cromossomo, STR e região
+  dplyr::count(CHROM, LOCATION) |>                                          # Conta os STRs por cromossomo e região (coluna n)
+  dplyr::mutate(                                                            # mutate altera as colunas abaixo
+    CHROM    = fct_reorder(CHROM, n, sum, .desc = TRUE),                    # Reordena os cromossomos pela soma de n, do maior para o menor (fct_reorder com sum e .desc = TRUE)
+    LOCATION = factor(LOCATION, levels = names(location_pal))               # Transforma LOCATION em fator na mesma ordem da paleta location_pal
+  ) |>                                                                      # Fecha o mutate e envia o resultado ao ggplot
+  ggplot(aes(CHROM, n, fill = LOCATION)) +                                  # Inicia o gráfico: cromossomo no eixo x, contagem no eixo y e preenchimento por região
+  geom_col(                                                                 # Adiciona as barras empilhadas
+    width     = 0.72,                                                       # Largura das barras
+    colour    = "white",                                                    # Borda branca
+    linewidth = 0.25                                                        # Espessura da borda
+  ) +                                                                       # Fecha o geom_col
+  scale_fill_manual(                                                        # Aplica as cores de location_pal
+    values = location_pal,                                                  # Cores usadas
+    name   = "Genomic region",                                              # Título da legenda
+    guide  = guide_legend(                                                  # Configura a legenda
+      keywidth  = unit(9, "pt"),                                            # Largura dos quadradinhos da legenda
+      keyheight = unit(9, "pt"),                                            # Altura dos quadradinhos da legenda
+      ncol      = 1                                                         # Legenda em uma coluna
+    )                                                                       # Fecha o guide_legend
+  ) +                                                                       # Fecha o scale_fill_manual
+  scale_y_continuous(                                                       # Configura o eixo y contínuo
+    expand = expansion(mult = c(0, 0.05)),                                  # Sem folga embaixo e 5% de folga em cima
+    labels = scales::comma                                                  # Números do eixo com separador de milhar
+  ) +                                                                       # Fecha o scale_y_continuous
+  labs(                                                                     # Define os textos do gráfico
+    title   = "SSRs with ≥ 1 annotation by Chromosome and Genomic Region",  # Título do gráfico
+    subtitle = sprintf(                                                     # Subtítulo montado com sprintf
+      "locateVariants()  \u2022  %d SSRs with ≥ 1 annotation  \u2022  categories not mutually exclusive",  # Modelo do texto: \u2022 insere uma bolinha (•) e %d marca onde entra o número de SSRs
+      dplyr::n_distinct(loc_df$STR_UID)                                     # Número de STRs distintos
+    ),                                                                      # Fecha o sprintf
+    x       = NULL,                                                         # Sem título no eixo x
+    y       = "Number of STRs",                                             # Título do eixo y
+    caption = "Chromosomes ordered by descending total count."              # Nota de rodapé
+  ) +                                                                       # Fecha o labs
+  theme_publication(base_size = 11) +                                       # Aplica o tema theme_publication com tamanho base 11
+  theme(                                                                    # Ajustes adicionais de aparência
+    axis.text.x     = element_text(angle = 45, hjust = 1, vjust = 1),       # Texto do eixo x inclinado 45 graus e alinhado à direita (hjust e vjust)
+    legend.position = "right"                                               # Legenda à direita
+  )                                                                         # Fecha o theme
 ```
 
 # 7. Subsets of Interest
@@ -582,55 +582,55 @@ more than once in the same category if it overlaps multiple
 transcripts of that region.
 
 ```{r subsets}
-subsets <- list(
-  "Promoter + 5'UTR" = loc_df |> filter(LOCATION %in% c("promoter", "fiveUTR")),
-  "Splice Site"      = loc_df |> filter(LOCATION == "spliceSite"),
-  "3' UTR"           = loc_df |> filter(LOCATION == "threeUTR")
-)
+subsets <- list(                                                             # Cria uma lista nomeada com os subconjuntos de interesse
+  "Promoter + 5'UTR" = loc_df |> filter(LOCATION %in% c("promoter", "fiveUTR")),  # Subconjunto "Promoter + 5'UTR": linhas de loc_df cuja região é promoter ou fiveUTR
+  "Splice Site"      = loc_df |> filter(LOCATION == "spliceSite"),           # Subconjunto "Splice Site": linhas cuja região é spliceSite
+  "3' UTR"           = loc_df |> filter(LOCATION == "threeUTR")              # Subconjunto "3' UTR": linhas cuja região é threeUTR
+)                                                                            # Fecha a lista
 
-n_unique_str <- vapply(subsets, function(df) dplyr::n_distinct(df$STR_UID), integer(1))
+n_unique_str <- vapply(subsets, function(df) dplyr::n_distinct(df$STR_UID), integer(1))  # Para cada subconjunto, conta quantos STRs únicos existem (vapply devolve um inteiro por subconjunto)
 
-cat(paste(
-  sprintf("  %s: %d unique STRs (%d annotations)",
-          names(subsets), n_unique_str, vapply(subsets, nrow, integer(1))),
-  collapse = "\n"
-))
+cat(paste(                                                                   # Imprime as linhas de resumo (cat) juntando os textos com paste
+  sprintf("  %s: %d unique STRs (%d annotations)",                           # Monta uma linha de texto por subconjunto: nome, STRs únicos e número de anotações
+          names(subsets), n_unique_str, vapply(subsets, nrow, integer(1))),  # Valores usados: nomes dos subconjuntos, STRs únicos e número de linhas de cada subconjunto (nrow)
+  collapse = "\n"                                                            # collapse = "\n" une as linhas de texto separando-as por quebra de linha
+))                                                                           # Fecha o paste e o cat
 ```
 
 ```{r splice_table}
-splice_unique <- subsets[["Splice Site"]] |>
-  dplyr::distinct(STR_UID, .keep_all = TRUE)
+splice_unique <- subsets[["Splice Site"]] |>                   # Cria splice_unique a partir do subconjunto "Splice Site"
+  dplyr::distinct(STR_UID, .keep_all = TRUE)                   # Mantém uma linha por STR_UID (distinct), conservando as demais colunas (.keep_all = TRUE)
 
-if (nrow(splice_unique) > 0) {
-  kableExtra::kbl(
-    head(splice_unique, 20),
-    caption = "Unique STRs at splice sites (top 20)"
-  ) |>
-    kableExtra::kable_styling(
-      bootstrap_options = c("striped", "hover", "condensed"),
-      full_width = TRUE
-    ) |>
-    kableExtra::row_spec(0, bold = TRUE, background = "#ff7f00", color = "white")
-} else {
-  cat("No STR detected at splice sites.\n")
-}
+if (nrow(splice_unique) > 0) {                                 # Se houver ao menos uma linha em splice_unique, executa o bloco abaixo
+  kableExtra::kbl(                                             # Cria a tabela formatada (kbl)
+    head(splice_unique, 20),                                   # Mostra apenas as 20 primeiras linhas (head)
+    caption = "Unique STRs at splice sites (top 20)"           # Título da tabela
+  ) |>                                                         # Fecha o kbl e envia a tabela para a função de estilo
+    kableExtra::kable_styling(                                 # Aplica o estilo da tabela
+      bootstrap_options = c("striped", "hover", "condensed"),  # Linhas listradas, destaque ao passar o mouse e espaçamento compacto
+      full_width = TRUE                                        # Tabela ocupa a largura inteira da página
+    ) |>                                                       # Fecha o kable_styling e envia a tabela adiante
+    kableExtra::row_spec(0, bold = TRUE, background = "#ff7f00", color = "white")  # Formata a linha 0 (o cabeçalho): negrito, fundo laranja e letra branca
+} else {                                                       # Se não houver linhas, executa o bloco else abaixo
+  cat("No STR detected at splice sites.\n")                    # Imprime a mensagem de que nenhum STR foi detectado em sítios de splice
+}                                                              # Fecha o else
 ```
 
 # 8. Export
 
 ```{r export}
 # Full TSV (all annotations — one row per STR x transcript x region)
-readr::write_tsv(loc_df, OUT_TSV)
+readr::write_tsv(loc_df, OUT_TSV)                      # Grava loc_df em arquivo TSV, no caminho definido em OUT_TSV
 
 # Excel with sheets by region (also at annotation level, not deduplicated)
-region_sheets <- split(loc_df, loc_df$LOCATION)
-region_sheets <- c(list(All = loc_df), region_sheets)
-writexl::write_xlsx(region_sheets, OUT_EXCEL)
+region_sheets <- split(loc_df, loc_df$LOCATION)        # Divide loc_df em uma lista de tabelas, uma para cada região (split)
+region_sheets <- c(list(All = loc_df), region_sheets)  # Acrescenta no início da lista uma tabela chamada All, com todas as linhas
+writexl::write_xlsx(region_sheets, OUT_EXCEL)          # Grava o Excel; cada elemento da lista vira uma aba da planilha
 
-cat(sprintf(
-  "Exported:\n  • %s\n  • %s\n  • %s\n  • %s\n",
-  OUT_TSV, OUT_EXCEL, TXDB_FILE, OUT_SUMMARY_CSV
-))
+cat(sprintf(                                           # Imprime a lista de arquivos exportados
+  "Exported:\n  • %s\n  • %s\n  • %s\n  • %s\n",       # Modelo do texto: cada %s marca onde entra um nome de arquivo; \u2022 insere uma bolinha (•)
+  OUT_TSV, OUT_EXCEL, TXDB_FILE, OUT_SUMMARY_CSV       # Nomes dos quatro arquivos: TSV, Excel, TxDb e CSV de resumo
+))                                                     # Fecha o sprintf e o cat
 ```
 
 # 9. Interactive Table
@@ -640,34 +640,35 @@ transcript × region). Use the filter to inspect a specific `STR_UID`
 if you want to see all annotations for the same STR.*
 
 ```{r datatable}
-DT::datatable(
-  loc_df,
-  filter     = "top",
-  extensions = "Buttons",
-  options    = list(
-    pageLength = 20,
-    scrollX    = TRUE,
-    dom        = "Bfrtip",
-    buttons    = c("copy", "csv", "excel")
-  ),
-  caption = sprintf(
-    "STRs by genomic region (raw annotations) | Promoter: -%d/+%d bp from TSS",
-    PROM_UP, PROM_DOWN
-  )
-)
+DT::datatable(                              # Cria uma tabela interativa (DT::datatable)
+  loc_df,                                   # Dados exibidos: a tabela loc_df
+  filter     = "top",                       # Coloca uma caixa de filtro no topo de cada coluna
+  extensions = "Buttons",                   # Ativa a extensão de botões (cópia e exportação)
+  options    = list(                        # Abre a lista de opções da tabela
+    pageLength = 20,                        # Mostra 20 linhas por página
+    scrollX    = TRUE,                      # Permite rolagem horizontal
+    dom        = "Bfrtip",                  # Define quais elementos aparecem na tabela e em qual ordem (botões, busca, processamento, tabela, informação e paginação)
+    buttons    = c("copy", "csv", "excel")  # Botões de copiar e de exportar para CSV e Excel
+  ),                                        # Fecha a lista de opções
+  caption = sprintf(                        # Título da tabela, montado com sprintf
+    "STRs by genomic region (raw annotations) | Promoter: -%d/+%d bp from TSS",  # Modelo do texto: %d marca onde entra o tamanho do promotor
+    PROM_UP, PROM_DOWN                      # Valores do promotor a montante e a jusante
+  )                                         # Fecha o sprintf
+)                                           # Fecha o datatable
 ```
 
 # 10. Summary
 
 ```{r summary}
-total_str_unique <- dplyr::n_distinct(loc_df$STR_UID)
-total_ann         <- nrow(loc_df)
+total_str_unique <- dplyr::n_distinct(loc_df$STR_UID)                      # Calcula o número de STRs únicos em loc_df
+total_ann         <- nrow(loc_df)                                          # Calcula o número total de anotações (linhas de loc_df)
 
-loc_table_ann    <- sort(table(loc_df$LOCATION), decreasing = TRUE)
-loc_table_unique <- loc_df |>
-  dplyr::distinct(STR_UID, LOCATION) |>
-  dplyr::count(LOCATION, sort = TRUE)
+loc_table_ann    <- sort(table(loc_df$LOCATION), decreasing = TRUE)        # Conta anotações por região (table) e ordena da maior para a menor
+loc_table_unique <- loc_df |>                                              # Cria a tabela loc_table_unique a partir de loc_df
+  dplyr::distinct(STR_UID, LOCATION) |>                                    # Mantém uma linha para cada combinação distinta de STR e região
+  dplyr::count(LOCATION, sort = TRUE)                                      # Conta STRs por região, ordenando do maior para o menor (sort = TRUE)
 
+# Imprime o texto do resumo (as linhas seguintes, até a que contém só aspas e vírgula, formam um único texto de várias linhas com marcas %d e %s no lugar dos valores)
 cat(sprintf("
   SUMMARY — GENOMIC LOCATION OF STRs
 
@@ -683,16 +684,16 @@ cat(sprintf("
   Intronic   (unique STRs): %s
 
 ",
-  total_str_unique, total_ann,
-  scales::percent(sum(loc_df$LOCATION == "intergenic") / total_ann, 0.1),
-  scales::percent(sum(loc_df$LOCATION == "intron") / total_ann, 0.1),
-  scales::percent(loc_table_unique$n[loc_table_unique$LOCATION == "intergenic"] / total_str_unique, 0.1),
-  scales::percent(loc_table_unique$n[loc_table_unique$LOCATION == "intron"] / total_str_unique, 0.1)
-))
+  total_str_unique, total_ann,                                             # Valores que preenchem os %d: número de STRs únicos e número de anotações
+  scales::percent(sum(loc_df$LOCATION == "intergenic") / total_ann, 0.1),  # Valor do primeiro %s: percentual de anotações intergênicas em relação ao total de anotações
+  scales::percent(sum(loc_df$LOCATION == "intron") / total_ann, 0.1),      # Valor do segundo %s: percentual de anotações intrônicas em relação ao total de anotações
+  scales::percent(loc_table_unique$n[loc_table_unique$LOCATION == "intergenic"] / total_str_unique, 0.1),  # Valor do terceiro %s: percentual de STRs únicos intergênicos em relação ao total de STRs únicos
+  scales::percent(loc_table_unique$n[loc_table_unique$LOCATION == "intron"] / total_str_unique, 0.1)  # Valor do quarto %s: percentual de STRs únicos intrônicos em relação ao total de STRs únicos
+))                                                                         # Fecha o sprintf e o cat
 
-cat("\n ANNOTATION Distribution \n")
-print(loc_table_ann)
+cat("\n ANNOTATION Distribution \n")                                       # Imprime o título da distribuição de anotações
+print(loc_table_ann)                                                       # Imprime a tabela de anotações por região
 
-cat("\n STR Distribution \n")
-print(loc_table_unique)
+cat("\n STR Distribution \n")                                              # Imprime o título da distribuição de STRs
+print(loc_table_unique)                                                    # Imprime a tabela de STRs únicos por região
 ```

@@ -12,13 +12,13 @@ output:
 ---
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(
-  echo    = TRUE,
-  warning = FALSE,
-  message = FALSE,
-  comment = "#>",
-  fig.align = "center"
-)
+knitr::opts_chunk$set(  
+  echo    = TRUE,       # echo = TRUE: mostra o código no documento final
+  warning = FALSE,      # warning = FALSE: esconde os avisos (warnings) da saída
+  message = FALSE,      # message = FALSE: esconde as mensagens informativas da saída
+  comment = "#>",       # comment = "#>": prefixo que aparece antes de cada linha de resultado impresso
+  fig.align = "center"  # fig.align = "center": centraliza as figuras na página
+)                       
 ```
 
 ---
@@ -33,165 +33,165 @@ library(readr)
 library(ggplot2)
 library(tidyr)
 library(ggrepel)
-library(tidyverse) 
+library(tidyverse)
 ```
 
 # 1. Read the data
 
 ```{r}
-str_data <- read_tsv("str_final.tsv", 
-                     col_names = c("Chromosome", "Start", "End", "Period_size", 
-                                   "Copy_number", "Pct_matches", "Pct_indels"),
-                     show_col_types = FALSE)
+str_data <- read_tsv("str_final.tsv",                              # Lê o arquivo TSV (colunas separadas por tabulação) com os SSRs encontrados pelo TRF e guarda na tabela str_data
+                     col_names = c("Chromosome", "Start", "End", "Period_size",  # Dá nome às colunas, já que o arquivo não tem cabeçalho: Chromosome (cromossomo), Start (início), End (fim) e Period_size (tamanho da unidade repetida)
+                                   "Copy_number", "Pct_matches", "Pct_indels"),  # Copy_number (número de cópias da unidade), Pct_matches (% de pareamentos) e Pct_indels (% de inserções e deleções)
+                     show_col_types = FALSE)                       # show_col_types = FALSE evita imprimir o resumo do tipo de cada coluna lida; o parêntese fecha o read_tsv
 
-chr_sizes <- read_tsv("chromosome_sizes.txt", 
-                      col_names = c("Chromosome", "Chr_size_bp"),
-                      show_col_types = FALSE)
+chr_sizes <- read_tsv("chromosome_sizes.txt",                      # Lê o arquivo com o tamanho de cada cromossomo e guarda na tabela chr_sizes
+                      col_names = c("Chromosome", "Chr_size_bp"),  # Nomeia as duas colunas do arquivo: Chromosome (cromossomo) e Chr_size_bp (tamanho em pares de bases)
+                      show_col_types = FALSE)                      # Não imprime o resumo dos tipos de coluna; o parêntese fecha o read_tsv
 ```
 
 # 2. Genome Size (characterized chromosomes - does not include contigs)
 
 ```{r}
-TOTAL_CHR_SIZE_BP <- sum(chr_sizes$Chr_size_bp)
+TOTAL_CHR_SIZE_BP <- sum(chr_sizes$Chr_size_bp)  # Soma os tamanhos de todos os cromossomos (coluna Chr_size_bp, acessada com $) e guarda o total do genoma caracterizado
 ```
 
 
 # 3. Calculate the length of each STR
 
 ```{r}
-str_data <- str_data %>%
-  mutate(STR_length = End - Start + 1)
+str_data <- str_data %>%                # Pega str_data e envia (pipe %>%) para a função seguinte; o resultado volta a ser guardado em str_data
+  mutate(STR_length = End - Start + 1)  # mutate cria a coluna STR_length = fim - início + 1 (o +1 conta as duas extremidades, pois as coordenadas são inclusivas)
 ```
 
 # 4. Classify STRs by repeat type (mono, di, tri, etc.)
 
 ```{r}
-str_data <- str_data %>%
-  mutate(STR_type = case_when(
-    Period_size == 1 ~ "Mono",
-    Period_size == 2 ~ "Di",
-    Period_size == 3 ~ "Tri",
-    Period_size == 4 ~ "Tetra",
-    Period_size == 5 ~ "Penta",
-    Period_size == 6 ~ "Hexa",
-    Period_size == 7 ~ "Hepta",
-    Period_size == 8 ~ "Octa",
-    Period_size == 9 ~ "Nona",
-    TRUE ~ "Other"
-  ))
+str_data <- str_data %>%         # Pega str_data e envia (pipe %>%) para a função seguinte; o resultado volta a ser guardado em str_data
+  mutate(STR_type = case_when(   # mutate cria a coluna STR_type; case_when testa as condições abaixo em ordem e usa a primeira verdadeira
+    Period_size == 1 ~ "Mono",   # Se a unidade repetida tem 1 pb, o tipo é Mono (mononucleotídeo)
+    Period_size == 2 ~ "Di",     # Se tem 2 pb, o tipo é Di (dinucleotídeo)
+    Period_size == 3 ~ "Tri",    # Se tem 3 pb, o tipo é Tri (trinucleotídeo)
+    Period_size == 4 ~ "Tetra",  # Se tem 4 pb, o tipo é Tetra (tetranucleotídeo)
+    Period_size == 5 ~ "Penta",  # Se tem 5 pb, o tipo é Penta (pentanucleotídeo)
+    Period_size == 6 ~ "Hexa",   # Se tem 6 pb, o tipo é Hexa (hexanucleotídeo)
+    Period_size == 7 ~ "Hepta",  # Se tem 7 pb, o tipo é Hepta
+    Period_size == 8 ~ "Octa",   # Se tem 8 pb, o tipo é Octa
+    Period_size == 9 ~ "Nona",   # Se tem 9 pb, o tipo é Nona
+    TRUE ~ "Other"               # TRUE funciona como "senão": qualquer outro tamanho de unidade (10 pb ou mais) recebe o tipo Other
+  ))                             # Fecha o case_when e o mutate
 ```
 
 # 5. Calculate statistics per chromosome
 
 ```{r}
-stats_per_chr <- str_data %>%
-  group_by(Chromosome) %>%
-  summarise(
-    No_of_SSRs = n(),
-    Mono = sum(STR_type == "Mono"),
-    Di = sum(STR_type == "Di"),
-    Tri = sum(STR_type == "Tri"),
-    Tetra = sum(STR_type == "Tetra"),
-    Penta = sum(STR_type == "Penta"),
-    Hexa = sum(STR_type == "Hexa"),
-    Hepta = sum(STR_type == "Hepta"),
-    Octa = sum(STR_type == "Octa"),
-    Nona = sum(STR_type == "Nona"),
-    Total_SSR_length_bp = sum(STR_length),
-    Mean_STR_length_bp = round(mean(STR_length), 2),
-    Mean_copy_number = round(mean(Copy_number), 2),
-    Median_copy_number = round(median(Copy_number), 2),
-    Mean_pct_matches = round(mean(Pct_matches), 2),
-    .groups = 'drop'
-  )
+stats_per_chr <- str_data %>%                            # Cria a tabela stats_per_chr a partir de str_data
+  group_by(Chromosome) %>%                               # Agrupa as linhas por cromossomo, de modo que os cálculos seguintes sejam feitos separadamente em cada cromossomo
+  summarise(                                             # summarise resume cada grupo em uma única linha, calculando as colunas abaixo
+    No_of_SSRs = n(),                                    # No_of_SSRs: número de linhas do grupo (n() conta as linhas), ou seja, o número de SSRs do cromossomo
+    Mono = sum(STR_type == "Mono"),                      # Mono: número de SSRs do tipo Mono (a comparação gera TRUE/FALSE e sum conta os TRUE)
+    Di = sum(STR_type == "Di"),                          # Di: número de SSRs do tipo Di
+    Tri = sum(STR_type == "Tri"),                        # Tri: número de SSRs do tipo Tri
+    Tetra = sum(STR_type == "Tetra"),                    # Tetra: número de SSRs do tipo Tetra
+    Penta = sum(STR_type == "Penta"),                    # Penta: número de SSRs do tipo Penta
+    Hexa = sum(STR_type == "Hexa"),                      # Hexa: número de SSRs do tipo Hexa
+    Hepta = sum(STR_type == "Hepta"),                    # Hepta: número de SSRs do tipo Hepta
+    Octa = sum(STR_type == "Octa"),                      # Octa: número de SSRs do tipo Octa
+    Nona = sum(STR_type == "Nona"),                      # Nona: número de SSRs do tipo Nona
+    Total_SSR_length_bp = sum(STR_length),               # Total_SSR_length_bp: soma dos comprimentos de todos os SSRs do cromossomo, em pb
+    Mean_STR_length_bp = round(mean(STR_length), 2),     # Mean_STR_length_bp: comprimento médio dos SSRs, arredondado para 2 casas decimais (round)
+    Mean_copy_number = round(mean(Copy_number), 2),      # Mean_copy_number: número médio de cópias da unidade repetida, com 2 casas decimais
+    Median_copy_number = round(median(Copy_number), 2),  # Median_copy_number: mediana do número de cópias, com 2 casas decimais
+    Mean_pct_matches = round(mean(Pct_matches), 2),      # Mean_pct_matches: média da porcentagem de pareamentos, com 2 casas decimais
+    .groups = 'drop'                                     # .groups = 'drop' remove o agrupamento ao final, devolvendo uma tabela comum
+  )                                                      # Fecha o summarise
 ```
 
 # 6. Join with chromosome sizes
 
 ```{r}
-final_table <- chr_sizes %>%
-  left_join(stats_per_chr, by = "Chromosome") %>%
-  mutate(
-    SSRs_per_Mb = round(No_of_SSRs / (Chr_size_bp / 1e6), 2),
-    Pct_chr_in_SSRs = round((Total_SSR_length_bp / Chr_size_bp) * 100, 4)
-  ) %>%
-  dplyr::select(
-    Chromosome,
-    Chr_size_bp,
-    No_of_SSRs,
-    SSRs_per_Mb,
-    Mono, Di, Tri, Tetra, Penta, Hexa, Hepta, Octa, Nona,
-    Total_SSR_length_bp,
-    Pct_chr_in_SSRs,  # Renomeado para deixar claro que é % do cromossomo
-    Mean_STR_length_bp,
-    Mean_copy_number,
-    Median_copy_number,
-    Mean_pct_matches
-  ) %>%
-  arrange(Chromosome)
+final_table <- chr_sizes %>%                                               # Cria final_table começando pela tabela de tamanhos dos cromossomos
+  left_join(stats_per_chr, by = "Chromosome") %>%                          # left_join junta com stats_per_chr pela coluna Chromosome, mantendo todos os cromossomos de chr_sizes (os sem SSR ficam com NA)
+  mutate(                                                                  # mutate cria duas colunas novas
+    SSRs_per_Mb = round(No_of_SSRs / (Chr_size_bp / 1e6), 2),              # SSRs_per_Mb: número de SSRs dividido pelo tamanho em Mb (pb / 1e6, sendo 1e6 = 1.000.000), com 2 casas decimais
+    Pct_chr_in_SSRs = round((Total_SSR_length_bp / Chr_size_bp) * 100, 4)  # Pct_chr_in_SSRs: percentual do cromossomo ocupado por SSRs (comprimento total de SSRs / tamanho do cromossomo x 100), com 4 casas decimais
+  ) %>%                                                                    # Fecha o mutate e passa o resultado adiante
+  dplyr::select(                                                           # select escolhe e reordena as colunas; o prefixo dplyr:: indica que é a função select do dplyr, evitando conflito com outros pacotes
+    Chromosome,                                                            # Coluna do cromossomo
+    Chr_size_bp,                                                           # Coluna do tamanho do cromossomo em pb
+    No_of_SSRs,                                                            # Coluna do número de SSRs
+    SSRs_per_Mb,                                                           # Coluna de SSRs por megabase
+    Mono, Di, Tri, Tetra, Penta, Hexa, Hepta, Octa, Nona,                  # Colunas com a contagem de cada tipo de SSR (de Mono a Nona)
+    Total_SSR_length_bp,                                                   # Coluna do comprimento total de SSRs em pb
+    Pct_chr_in_SSRs,  # Renomeado para deixar claro que é % do cromossomo  # Coluna do percentual do cromossomo ocupado por SSRs (o comentário ao lado já explica o nome)
+    Mean_STR_length_bp,                                                    # Coluna do comprimento médio dos SSRs
+    Mean_copy_number,                                                      # Coluna do número médio de cópias
+    Median_copy_number,                                                    # Coluna da mediana do número de cópias
+    Mean_pct_matches                                                       # Coluna da média de pareamentos
+  ) %>%                                                                    # Fecha o select e passa o resultado adiante
+  arrange(Chromosome)                                                      # arrange ordena as linhas pelo nome do cromossomo
 ```
 
 # 7. Add total/mean row
 
 ```{r}
-totals <- data.frame(
-  Chromosome = "Total/Mean",
-  Chr_size_bp = sum(final_table$Chr_size_bp),
-  No_of_SSRs = sum(final_table$No_of_SSRs),
-  SSRs_per_Mb = round(sum(final_table$No_of_SSRs) / (TOTAL_CHR_SIZE_BP / 1e6), 2),
-  Mono = sum(final_table$Mono),
-  Di = sum(final_table$Di),
-  Tri = sum(final_table$Tri),
-  Tetra = sum(final_table$Tetra),
-  Penta = sum(final_table$Penta),
-  Hexa = sum(final_table$Hexa),
-  Hepta = sum(final_table$Hepta),
-  Octa = sum(final_table$Octa),
-  Nona = sum(final_table$Nona),
-  Total_SSR_length_bp = sum(final_table$Total_SSR_length_bp),
-  Pct_chr_in_SSRs = round((sum(final_table$Total_SSR_length_bp) / TOTAL_CHR_SIZE_BP) * 100, 4),
-  Mean_STR_length_bp = round(mean(final_table$Mean_STR_length_bp), 2),
-  Mean_copy_number = round(mean(final_table$Mean_copy_number), 2),
-  Median_copy_number = round(median(final_table$Median_copy_number), 2),
-  Mean_pct_matches = round(mean(final_table$Mean_pct_matches), 2)
-)
+totals <- data.frame(                                                     # Cria a tabela totals, com uma única linha de totais e médias do genoma
+  Chromosome = "Total/Mean",                                              # Chromosome: rótulo da linha, "Total/Mean"
+  Chr_size_bp = sum(final_table$Chr_size_bp),                             # Chr_size_bp: soma dos tamanhos de todos os cromossomos
+  No_of_SSRs = sum(final_table$No_of_SSRs),                               # No_of_SSRs: soma do número de SSRs de todos os cromossomos
+  SSRs_per_Mb = round(sum(final_table$No_of_SSRs) / (TOTAL_CHR_SIZE_BP / 1e6), 2),  # SSRs_per_Mb: total de SSRs dividido pelo tamanho total do genoma em Mb, com 2 casas decimais
+  Mono = sum(final_table$Mono),                                           # Mono: total de SSRs Mono em todos os cromossomos
+  Di = sum(final_table$Di),                                               # Di: total de SSRs Di
+  Tri = sum(final_table$Tri),                                             # Tri: total de SSRs Tri
+  Tetra = sum(final_table$Tetra),                                         # Tetra: total de SSRs Tetra
+  Penta = sum(final_table$Penta),                                         # Penta: total de SSRs Penta
+  Hexa = sum(final_table$Hexa),                                           # Hexa: total de SSRs Hexa
+  Hepta = sum(final_table$Hepta),                                         # Hepta: total de SSRs Hepta
+  Octa = sum(final_table$Octa),                                           # Octa: total de SSRs Octa
+  Nona = sum(final_table$Nona),                                           # Nona: total de SSRs Nona
+  Total_SSR_length_bp = sum(final_table$Total_SSR_length_bp),             # Total_SSR_length_bp: soma do comprimento de SSRs de todos os cromossomos
+  Pct_chr_in_SSRs = round((sum(final_table$Total_SSR_length_bp) / TOTAL_CHR_SIZE_BP) * 100, 4),  # Pct_chr_in_SSRs: percentual do genoma caracterizado ocupado por SSRs, com 4 casas decimais
+  Mean_STR_length_bp = round(mean(final_table$Mean_STR_length_bp), 2),    # Mean_STR_length_bp: média das médias de cada cromossomo (média simples, sem ponderar pelo número de SSRs)
+  Mean_copy_number = round(mean(final_table$Mean_copy_number), 2),        # Mean_copy_number: média das médias de número de cópias de cada cromossomo
+  Median_copy_number = round(median(final_table$Median_copy_number), 2),  # Median_copy_number: mediana das medianas de cada cromossomo
+  Mean_pct_matches = round(mean(final_table$Mean_pct_matches), 2)         # Mean_pct_matches: média das médias de pareamentos de cada cromossomo
+)                                                                         # Fecha o data.frame
 
-final_table_with_totals <- bind_rows(final_table, totals)
+final_table_with_totals <- bind_rows(final_table, totals)                 # bind_rows empilha a linha de totais embaixo da tabela final e guarda em final_table_with_totals
 ```
 
 # 8. Save results
 
 ```{r}
-write_tsv(final_table_with_totals, "str_statistics_per_chromosome.tsv")
-write_csv(final_table_with_totals, "str_statistics_per_chromosome.csv")
+write_tsv(final_table_with_totals, "str_statistics_per_chromosome.tsv")  # Salva a tabela final em arquivo TSV (separado por tabulação)
+write_csv(final_table_with_totals, "str_statistics_per_chromosome.csv")  # Salva a mesma tabela em arquivo CSV (separado por vírgula)
 ```
 
 # 9. Display table
 
 ```{r}
-cat("\n=== STR Statistics Per Chromosome ===\n\n")
-print(final_table_with_totals, n = Inf)
+cat("\n=== STR Statistics Per Chromosome ===\n\n")  # Imprime um título na tela (\n significa quebra de linha)
+print(final_table_with_totals, n = Inf)             # Imprime a tabela completa; n = Inf evita que o R corte as linhas mostradas
 ```
 
 # 10. General summary
 
 ```{r}
-cat("\n=== Summary ===\n")
-cat(sprintf("Total chromosomes analyzed: %d\n", nrow(final_table)))
-cat(sprintf("Total chromosome size: %s bp (%.2f Mb)\n", 
-            format(TOTAL_CHR_SIZE_BP, big.mark = ","),
-            TOTAL_CHR_SIZE_BP / 1e6))
-cat("\n")
-cat(sprintf("Total SSRs found: %s\n", format(sum(final_table$No_of_SSRs), big.mark = ",")))
-cat(sprintf("Average SSRs per Mb: %.2f\n", 
-            sum(final_table$No_of_SSRs) / (TOTAL_CHR_SIZE_BP / 1e6)))
-cat(sprintf("Total SSR length: %s bp\n", format(sum(final_table$Total_SSR_length_bp), big.mark = ",")))
-cat(sprintf("Percentage of genome in SSRs: %.4f%%\n", 
-            (sum(final_table$Total_SSR_length_bp) / TOTAL_CHR_SIZE_BP) * 100))
+cat("\n=== Summary ===\n")                                                      # Imprime o título do resumo
+cat(sprintf("Total chromosomes analyzed: %d\n", nrow(final_table)))             # Imprime o número de cromossomos analisados (nrow conta as linhas da tabela; %d no sprintf indica um número inteiro)
+cat(sprintf("Total chromosome size: %s bp (%.2f Mb)\n",                         # Imprime o tamanho total dos cromossomos em pb e em Mb (%s indica texto e %.2f um número com 2 casas decimais)
+            format(TOTAL_CHR_SIZE_BP, big.mark = ","),                          # Primeiro valor do sprintf: o tamanho total formatado com vírgula como separador de milhar (big.mark)
+            TOTAL_CHR_SIZE_BP / 1e6))                                           # Segundo valor do sprintf: o tamanho total convertido para Mb (dividido por 1e6); o parêntese fecha o sprintf e o cat
+cat("\n")                                                                       # Imprime uma linha em branco
+cat(sprintf("Total SSRs found: %s\n", format(sum(final_table$No_of_SSRs), big.mark = ",")))  # Imprime o total de SSRs encontrados, com separador de milhar
+cat(sprintf("Average SSRs per Mb: %.2f\n",                                      # Imprime a média de SSRs por Mb (%.2f indica 2 casas decimais)
+            sum(final_table$No_of_SSRs) / (TOTAL_CHR_SIZE_BP / 1e6)))           # Valor usado: total de SSRs dividido pelo tamanho total do genoma em Mb
+cat(sprintf("Total SSR length: %s bp\n", format(sum(final_table$Total_SSR_length_bp), big.mark = ",")))  # Imprime o comprimento total de SSRs em pb, com separador de milhar
+cat(sprintf("Percentage of genome in SSRs: %.4f%%\n",                           # Imprime o percentual do genoma ocupado por SSRs (%.4f indica 4 casas decimais e %% imprime o símbolo %)
+            (sum(final_table$Total_SSR_length_bp) / TOTAL_CHR_SIZE_BP) * 100))  # Valor usado: comprimento total de SSRs dividido pelo tamanho do genoma e multiplicado por 100
 
-cat("\nResults saved to:\n")
-cat("  - str_statistics_per_chromosome.tsv\n")
-cat("  - str_statistics_per_chromosome.csv\n")
+cat("\nResults saved to:\n")                                                    # Imprime o aviso de que os resultados foram salvos
+cat("  - str_statistics_per_chromosome.tsv\n")                                  # Imprime o nome do arquivo TSV salvo
+cat("  - str_statistics_per_chromosome.csv\n")                                  # Imprime o nome do arquivo CSV salvo
 ```
 
 ***
@@ -200,394 +200,394 @@ cat("  - str_statistics_per_chromosome.csv\n")
 
 ```{r}
 # Processing data 
-motif_counts <- data.frame(
-  Motif = c("Mono", "Di", "Tri", "Tetra", "Penta", "Hexa", "Hepta", "Octa", "Nona"),
-  Count = c(
-    sum(final_table$Mono), sum(final_table$Di),   sum(final_table$Tri),
-    sum(final_table$Tetra), sum(final_table$Penta), sum(final_table$Hexa),
-    sum(final_table$Hepta), sum(final_table$Octa),  sum(final_table$Nona)
-  )
-) %>%
-  filter(Count > 0) %>%
-  mutate(
-    Percentage = round((Count / sum(Count)) * 100, 2),
-    Label      = paste0(Motif, "\n", format(Count, big.mark = ","),
-                        "\n(", Percentage, "%)")
-  ) %>%
-  mutate(Motif = factor(Motif, levels = c("Mono", "Di", "Tri", "Tetra", "Penta",
-                                           "Hexa", "Hepta", "Octa", "Nona")))
+motif_counts <- data.frame(                                                     # Cria a tabela motif_counts com o total de SSRs de cada tipo de motivo
+  Motif = c("Mono", "Di", "Tri", "Tetra", "Penta", "Hexa", "Hepta", "Octa", "Nona"),  # Motif: nomes dos tipos de motivo, de Mono a Nona
+  Count = c(                                                                    # Count: contagens correspondentes, somando todos os cromossomos
+    sum(final_table$Mono), sum(final_table$Di),   sum(final_table$Tri),         # Totais de Mono, Di e Tri (soma das colunas de final_table; o $ acessa uma coluna)
+    sum(final_table$Tetra), sum(final_table$Penta), sum(final_table$Hexa),      # Totais de Tetra, Penta e Hexa
+    sum(final_table$Hepta), sum(final_table$Octa),  sum(final_table$Nona)       # Totais de Hepta, Octa e Nona
+  )                                                                             # Fecha o c() das contagens
+) %>%                                                                           # Fecha o data.frame e passa o resultado adiante
+  filter(Count > 0) %>%                                                         # filter mantém apenas os tipos com ao menos 1 SSR
+  mutate(                                                                       # mutate cria duas colunas novas
+    Percentage = round((Count / sum(Count)) * 100, 2),                          # Percentage: percentual de cada tipo em relação ao total, com 2 casas decimais
+    Label      = paste0(Motif, "\n", format(Count, big.mark = ","),             # Label: texto do rótulo montado com paste0 (motivo, quebra de linha e contagem com separador de milhar)
+                        "\n(", Percentage, "%)")                                # Completa o rótulo com uma nova linha contendo o percentual entre parênteses; fecha o paste0
+  ) %>%                                                                         # Fecha o mutate e passa o resultado adiante
+  mutate(Motif = factor(Motif, levels = c("Mono", "Di", "Tri", "Tetra", "Penta",  # Transforma Motif em fator, fixando a ordem das categorias (de Mono a Nona) para controlar a ordem no gráfico e na legenda
+                                           "Hexa", "Hepta", "Octa", "Nona")))   # Continuação da lista de categorias; os parênteses fecham levels, factor e mutate
 
 # Label positions 
-motif_pos <- motif_counts %>%
-  mutate(
-    csum = rev(cumsum(rev(Count))),
-    pos  = Count / 2 + lead(csum, 1),
-    pos  = if_else(is.na(pos), Count / 2, pos)
-  )
+motif_pos <- motif_counts %>%                                                   # Cria a tabela motif_pos com a posição em que cada rótulo será colocado na pizza
+  mutate(                                                                       # mutate cria as colunas auxiliares abaixo
+    csum = rev(cumsum(rev(Count))),                                             # csum: soma acumulada calculada de trás para frente (rev inverte a ordem antes e depois do cumsum)
+    pos  = Count / 2 + lead(csum, 1),                                           # pos: posição do centro da fatia, igual à metade da contagem somada ao acumulado das fatias seguintes (lead pega o valor da linha seguinte)
+    pos  = if_else(is.na(pos), Count / 2, pos)                                  # Na última linha lead devolve NA; nesse caso a posição passa a ser só a metade da contagem
+  )                                                                             # Fecha o mutate
 
 # Okabe-Ito palette 
-motif_colors <- c(
-  "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",
-  "Tetra" = "#F0E442", "Penta" = "#E69F00", "Hexa"  = "#D55E00",
-  "Hepta" = "#CC79A7", "Octa"  = "#999999", "Nona"  = "#2C2C2A"
-)
+motif_colors <- c(                                                              # Cria um vetor nomeado em que cada tipo de motivo recebe uma cor em código hexadecimal
+  "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",                # Cores de Mono, Di e Tri
+  "Tetra" = "#F0E442", "Penta" = "#E69F00", "Hexa"  = "#D55E00",                # Cores de Tetra, Penta e Hexa
+  "Hepta" = "#CC79A7", "Octa"  = "#999999", "Nona"  = "#2C2C2A"                 # Cores de Hepta, Octa e Nona
+)                                                                               # Fecha o c()
 
 # Legend with n and % 
-legend_labels <- setNames(
-  paste0(
-    formatC(as.character(motif_counts$Motif), width = 5, flag = "-"),
-    "  n=", formatC(motif_counts$Count, format = "d", big.mark = ",", width = 7),
-    "  (", motif_counts$Percentage, "%)"
-  ),
-  motif_counts$Motif
-)
+legend_labels <- setNames(                                                      # Cria os textos da legenda e dá a cada um o nome do motivo correspondente (setNames)
+  paste0(                                                                       # paste0 cola os pedaços abaixo em um único texto por motivo
+    formatC(as.character(motif_counts$Motif), width = 5, flag = "-"),           # Nome do motivo como texto, com 5 caracteres e alinhado à esquerda (flag "-"), para as colunas da legenda ficarem alinhadas
+    "  n=", formatC(motif_counts$Count, format = "d", big.mark = ",", width = 7),  # Texto "n=" seguido da contagem como inteiro, com separador de milhar e largura 7
+    "  (", motif_counts$Percentage, "%)"                                        # Percentual entre parênteses
+  ),                                                                            # Fecha o paste0
+  motif_counts$Motif                                                            # Nomes que serão atribuídos aos textos (os próprios motivos)
+)                                                                               # Fecha o setNames
 
 # Plot 
-pie_plot <- ggplot(motif_counts,
-                   aes(x = "", y = Count, fill = fct_inorder(Motif))) +
+pie_plot <- ggplot(motif_counts,                                                # Cria o gráfico de pizza com ggplot usando a tabela motif_counts
+                   aes(x = "", y = Count, fill = fct_inorder(Motif))) +         # Mapeamentos estéticos: x vazio (uma única barra), altura da fatia = Count e cor de preenchimento = Motif na ordem em que aparece; o + adiciona camadas
 
-  geom_col(width = 1, color = "white", linewidth = 0.7) +
-  coord_polar(theta = "y", start = 0) +
-  scale_fill_manual(values = motif_colors, labels = legend_labels) +
+  geom_col(width = 1, color = "white", linewidth = 0.7) +                       # Desenha uma barra empilhada de largura 1 com borda branca (ela vira pizza no passo seguinte)
+  coord_polar(theta = "y", start = 0) +                                         # Transforma o gráfico para coordenadas polares, com o eixo y virando o ângulo
+  scale_fill_manual(values = motif_colors, labels = legend_labels) +            # Aplica as cores de motif_colors e os textos de legend_labels na legenda
 
   # External labels with automatic arrows — without overlap
-  geom_label_repel(
-    data          = motif_pos,
-    aes(y = pos, label = paste0(Motif, "\n", Percentage, "%")),
-    size          = 3.2,
-    color         = "grey10",
-    fill          = "white",
-    label.size    = 0.25,
-    label.padding = unit(0.18, "lines"),
-    segment.color = "grey10",
-    segment.size  = 0.4,
-    nudge_x       = 0.55,
-    show.legend   = FALSE,
-    max.overlaps  = Inf,
-    force         = 12,
-    family        = "sans"
-  ) +
+  geom_label_repel(                                                             # Adiciona rótulos com caixa que se repelem para não se sobrepor
+    data          = motif_pos,                                                  # Usa a tabela motif_pos para posicionar os rótulos
+    aes(y = pos, label = paste0(Motif, "\n", Percentage, "%")),                 # Posição vertical (pos) e texto do rótulo (motivo e percentual)
+    size          = 3.2,                                                        # Tamanho do texto
+    color         = "grey10",                                                   # Cor do texto
+    fill          = "white",                                                    # Cor de fundo da caixa do rótulo
+    label.size    = 0.25,                                                       # Espessura da borda da caixa
+    label.padding = unit(0.18, "lines"),                                        # Espaçamento interno da caixa
+    segment.color = "grey10",                                                   # Cor da linha que liga o rótulo à fatia
+    segment.size  = 0.4,                                                        # Espessura dessa linha
+    nudge_x       = 0.55,                                                       # Desloca os rótulos para fora da pizza
+    show.legend   = FALSE,                                                      # Não inclui esses rótulos na legenda
+    max.overlaps  = Inf,                                                        # max.overlaps = Inf nunca descarta rótulos por sobreposição
+    force         = 12,                                                         # Força de repulsão entre os rótulos
+    family        = "sans"                                                      # Família da fonte (sans)
+  ) +                                                                           # Fecha o geom_label_repel
 
-  theme_void(base_size = 11) +
-  theme(
-    legend.position      = "right",
-    legend.title         = element_text(size = 10, face = "bold",
-                                        color = "grey10", family = "mono"),
-    legend.text          = element_text(size = 8.5, color = "grey10",
-                                        family = "mono"),
-    legend.key.size      = unit(0.42, "cm"),
-    legend.spacing.y     = unit(0.15, "cm"),
+  theme_void(base_size = 11) +                                                  # Usa um tema sem eixos, grades e fundo, com tamanho base de fonte 11
+  theme(                                                                        # Abre os ajustes finos de aparência
+    legend.position      = "right",                                             # Coloca a legenda à direita
+    legend.title         = element_text(size = 10, face = "bold",               # Formata o título da legenda: tamanho 10, negrito, cor cinza escuro e fonte monoespaçada
+                                        color = "grey10", family = "mono"),     # Continuação: cor e família da fonte do título da legenda
+    legend.text          = element_text(size = 8.5, color = "grey10",           # Formata o texto da legenda: tamanho 8,5, cor cinza escuro
+                                        family = "mono"),                       # Continuação: fonte monoespaçada, que mantém o alinhamento das colunas
+    legend.key.size      = unit(0.42, "cm"),                                    # Tamanho dos quadradinhos de cor da legenda
+    legend.spacing.y     = unit(0.15, "cm"),                                    # Espaço vertical entre os itens da legenda
 
-    plot.title           = element_text(size = 13, face = "bold", hjust = 0.5,
-                                        color = "grey10", margin = margin(b = 4)),
-    plot.subtitle        = element_text(size = 9, hjust = 0.5, color = "grey10",
-                                        margin = margin(b = 4)),
-    plot.caption         = element_text(size = 7.5, color = "grey10",
-                                        hjust = 0.5, margin = margin(t = 10)),
-    plot.margin          = margin(14, 40, 14, 40),  # margem lateral generosa
-    plot.background      = element_rect(fill = "white", color = NA),
-    panel.background     = element_rect(fill = "white", color = NA)
-  ) +
+    plot.title           = element_text(size = 13, face = "bold", hjust = 0.5,  # Formata o título do gráfico: tamanho 13, negrito, centralizado (hjust = 0.5) e cor cinza escuro
+                                        color = "grey10", margin = margin(b = 4)),  # Continuação: margem inferior de 4 pontos
+    plot.subtitle        = element_text(size = 9, hjust = 0.5, color = "grey10",  # Formata o subtítulo: tamanho 9, centralizado, cinza escuro
+                                        margin = margin(b = 4)),                # Continuação: margem inferior de 4 pontos
+    plot.caption         = element_text(size = 7.5, color = "grey10",           # Formata a nota de rodapé: tamanho 7,5 e cor cinza escuro
+                                        hjust = 0.5, margin = margin(t = 10)),  # Continuação: centralizada, com margem superior de 10 pontos
+    plot.margin          = margin(14, 40, 14, 40),  # margem lateral generosa   # Margens do gráfico (topo, direita, base e esquerda)
+    plot.background      = element_rect(fill = "white", color = NA),            # Fundo geral do gráfico branco, sem borda
+    panel.background     = element_rect(fill = "white", color = NA)             # Fundo do painel branco, sem borda
+  ) +                                                                           # Fecha o theme
 
-  labs(
-    title    = "Distribution of Discovered SSR loci by Motif Types",
-    subtitle = "Simple sequence repeats classified by repeat unit length",
-    fill     = "Motif type",
-    caption  = paste0("Total SSRs: ",
-                      format(sum(motif_counts$Count), big.mark = ","))
-  )
+  labs(                                                                         # Define os textos do gráfico
+    title    = "Distribution of Discovered SSR loci by Motif Types",            # Título do gráfico
+    subtitle = "Simple sequence repeats classified by repeat unit length",      # Subtítulo do gráfico
+    fill     = "Motif type",                                                    # Título da legenda de cores
+    caption  = paste0("Total SSRs: ",                                           # Nota de rodapé, montada com paste0 (texto fixo mais o total)
+                      format(sum(motif_counts$Count), big.mark = ","))          # Total de SSRs: soma das contagens, com separador de milhar; os parênteses fecham format e paste0
+  )                                                                             # Fecha o labs
 
-pie_plot
+pie_plot                                                                        # Exibe o gráfico na tela
 
 # Export
-ggsave("motif_distribution_publication.png", pie_plot,
-       width = 200, height = 160, units = "mm", dpi = 600, bg = "white")
+ggsave("motif_distribution_publication.png", pie_plot,                          # Salva o gráfico em PNG com o nome indicado
+       width = 200, height = 160, units = "mm", dpi = 600, bg = "white")        # Define largura 200 mm, altura 160 mm, resolução 600 dpi e fundo branco
 
-ggsave("motif_distribution_publication.tiff", pie_plot,
-       width = 200, height = 160, units = "mm", dpi = 600,
-       compression = "lzw", bg = "white")
+ggsave("motif_distribution_publication.tiff", pie_plot,                         # Salva o mesmo gráfico em TIFF
+       width = 200, height = 160, units = "mm", dpi = 600,                      # Define largura 200 mm, altura 160 mm e resolução 600 dpi
+       compression = "lzw", bg = "white")                                       # Compressão LZW (sem perda de qualidade) e fundo branco
 ```
 
 # 12. Scatter plot: % of genome in SSRs per chromosome
 
 ```{r}
 # Processing data 
-scatter_data <- final_table %>%
-  mutate(Type = "Chromosome")
+scatter_data <- final_table %>%                                                 # Cria a tabela scatter_data a partir de final_table
+  mutate(Type = "Chromosome")                                                   # Adiciona a coluna Type com o valor "Chromosome" em todas as linhas (será usada para definir cor e forma dos pontos)
 
-genome_total <- data.frame(
-  Chromosome     = "Genome Total",
-  Pct_chr_in_SSRs = (sum(final_table$Total_SSR_length_bp) / TOTAL_CHR_SIZE_BP) * 100,
-  Type           = "Genome Total"
-)
+genome_total <- data.frame(                                                     # Cria a tabela genome_total com uma linha para o total do genoma
+  Chromosome     = "Genome Total",                                              # Chromosome: rótulo da linha, "Genome Total"
+  Pct_chr_in_SSRs = (sum(final_table$Total_SSR_length_bp) / TOTAL_CHR_SIZE_BP) * 100,  # Pct_chr_in_SSRs: percentual do genoma ocupado por SSRs (comprimento total de SSRs / tamanho total x 100)
+  Type           = "Genome Total"                                               # Type: "Genome Total", para diferenciar essa linha dos cromossomos no gráfico
+)                                                                               # Fecha o data.frame
 
-scatter_combined <- bind_rows(
-  scatter_data %>% dplyr::select(Chromosome, Pct_chr_in_SSRs, Type),
-  genome_total
-)
+scatter_combined <- bind_rows(                                                  # bind_rows junta as duas tabelas, empilhando as linhas
+  scatter_data %>% dplyr::select(Chromosome, Pct_chr_in_SSRs, Type),            # Da tabela por cromossomo, mantém só as colunas Chromosome, Pct_chr_in_SSRs e Type
+  genome_total                                                                  # Acrescenta a linha do total do genoma
+)                                                                               # Fecha o bind_rows
 
-scatter_combined$Chromosome <- factor(
-  scatter_combined$Chromosome,
-  levels = c(sort(unique(final_table$Chromosome)), "Genome Total")
-)
+scatter_combined$Chromosome <- factor(                                          # Transforma a coluna Chromosome em fator, definindo a ordem dos pontos no eixo x
+  scatter_combined$Chromosome,                                                  # Coluna que será convertida
+  levels = c(sort(unique(final_table$Chromosome)), "Genome Total")              # Ordem dos níveis: cromossomos em ordem alfabética (sort + unique) e "Genome Total" por último
+)                                                                               # Fecha o factor
 
 # Valor da linha de referência
-genome_pct <- genome_total$Pct_chr_in_SSRs
+genome_pct <- genome_total$Pct_chr_in_SSRs                                      # Guarda o percentual do genoma ocupado por SSRs em um objeto, para usar na linha de referência e nos textos
 
 # Plot
-scatter_plot <- ggplot(scatter_combined,
-                       aes(x = Chromosome, y = Pct_chr_in_SSRs,
-                           color = Type, shape = Type)) +
+scatter_plot <- ggplot(scatter_combined,                                        # Cria o gráfico de pontos (scatter_plot) com a tabela scatter_combined
+                       aes(x = Chromosome, y = Pct_chr_in_SSRs,                 # Mapeia o cromossomo no eixo x e o percentual no eixo y
+                           color = Type, shape = Type)) +                       # Mapeia cor e forma do ponto pela coluna Type; o + adiciona camadas
 
   # Subtle vertical grid line to guide the eye across chromosomes
-  geom_vline(
-    xintercept = seq_along(levels(scatter_combined$Chromosome)),
-    color = "grey92", linewidth = 0.4
-  ) +
+  geom_vline(                                                                   # Adiciona linhas verticais de grade, uma para cada categoria do eixo x
+    xintercept = seq_along(levels(scatter_combined$Chromosome)),                # Posições das linhas: 1, 2, 3... até o número de níveis do fator
+    color = "grey92", linewidth = 0.4                                           # Cor cinza muito claro e espessura fina
+  ) +                                                                           # Fecha o geom_vline
 
   # Genome total reference line — behind the points
-  geom_hline(
-    yintercept = genome_pct,
-    linetype   = "dashed",
-    color      = "#CC79A7",
-    linewidth  = 0.6,
-    alpha      = 0.8
-  ) +
+  geom_hline(                                                                   # Adiciona uma linha horizontal de referência
+    yintercept = genome_pct,                                                    # Altura da linha: o percentual do genoma ocupado por SSRs
+    linetype   = "dashed",                                                      # Linha tracejada
+    color      = "#CC79A7",                                                     # Cor da linha
+    linewidth  = 0.6,                                                           # Espessura da linha
+    alpha      = 0.8                                                            # Transparência da linha (alpha = 0.8)
+  ) +                                                                           # Fecha o geom_hline
 
   # Lollipop: stem from the point to y = 0 — adds visual weight without clutter
-  geom_segment(
-    data = filter(scatter_combined, Type == "Chromosome"),
-    aes(x = Chromosome, xend = Chromosome,
-        y = 0, yend = Pct_chr_in_SSRs),
-    color     = "#56B4E9",
-    linewidth = 0.5,
-    alpha     = 0.5
-  ) +
+  geom_segment(                                                                 # Adiciona segmentos verticais (as hastes) ligando cada ponto ao zero
+    data = filter(scatter_combined, Type == "Chromosome"),                      # Usa apenas as linhas de cromossomos, sem o Genome Total (filter)
+    aes(x = Chromosome, xend = Chromosome,                                      # Posição x do início e do fim da haste (o mesmo cromossomo, para a haste ficar vertical)
+        y = 0, yend = Pct_chr_in_SSRs),                                         # Posição y: de 0 até o percentual do cromossomo
+    color     = "#56B4E9",                                                      # Cor da haste
+    linewidth = 0.5,                                                            # Espessura da haste
+    alpha     = 0.5                                                             # Transparência da haste
+  ) +                                                                           # Fecha o geom_segment
 
   # Points
-  geom_point(size = 3.8, alpha = 0.95) +
+  geom_point(size = 3.8, alpha = 0.95) +                                        # Adiciona os pontos, com tamanho 3,8 e leve transparência
 
   # Okabe-Ito palette — mesma do pie chart
-  scale_color_manual(
-    values = c("Chromosome" = "#0072B2", "Genome Total" = "#CC79A7")
-  ) +
-  scale_shape_manual(
-    values = c("Chromosome" = 19, "Genome Total" = 18)
-  ) +
+  scale_color_manual(                                                           # Define manualmente as cores dos pontos por categoria
+    values = c("Chromosome" = "#0072B2", "Genome Total" = "#CC79A7")            # Cromossomos em azul escuro e Genome Total em rosa
+  ) +                                                                           # Fecha o scale_color_manual
+  scale_shape_manual(                                                           # Define manualmente a forma dos pontos por categoria
+    values = c("Chromosome" = 19, "Genome Total" = 18)                          # Código 19 (círculo cheio) para cromossomos e 18 (losango cheio) para o total do genoma
+  ) +                                                                           # Fecha o scale_shape_manual
 
   # Y-axis starts at 0
-  scale_y_continuous(
-    expand = expansion(mult = c(0, 0.08)),
-    labels = function(x) paste0(x, "%")
-  ) +
+  scale_y_continuous(                                                           # Configura o eixo y contínuo
+    expand = expansion(mult = c(0, 0.08)),                                      # Sem folga embaixo do eixo (0) e 8% de folga em cima
+    labels = function(x) paste0(x, "%")                                         # Função que acrescenta o símbolo % aos números do eixo
+  ) +                                                                           # Fecha o scale_y_continuous
 
   # Reference line annotation (avoids redundant legend)
-  annotate(
-    "text",
-    x     = length(levels(scatter_combined$Chromosome)) - 0.3,
-    y     = genome_pct + 0.05,
-    label = paste0("Genome avg: ", round(genome_pct, 2), "%"),
-    color = "#CC79A7",
-    size  = 3.2,
-    hjust = 1,
-    fontface = "italic"
-  ) +
+  annotate(                                                                     # Adiciona um texto solto ao gráfico (annotate)
+    "text",                                                                     # Tipo de anotação: texto
+    x     = length(levels(scatter_combined$Chromosome)) - 0.3,                  # Posição horizontal: perto do último ponto do eixo x
+    y     = genome_pct + 0.05,                                                  # Posição vertical: um pouco acima da linha de referência
+    label = paste0("Genome avg: ", round(genome_pct, 2), "%"),                  # Texto da anotação, com o percentual médio do genoma arredondado para 2 casas
+    color = "#CC79A7",                                                          # Cor do texto
+    size  = 3.2,                                                                # Tamanho do texto
+    hjust = 1,                                                                  # Alinhamento horizontal à direita (hjust = 1)
+    fontface = "italic"                                                         # Texto em itálico
+  ) +                                                                           # Fecha o annotate
 
-  theme_bw(base_size = 11) +
-  theme(
+  theme_bw(base_size = 11) +                                                    # Aplica o tema preto e branco (theme_bw) com tamanho base de fonte 11
+  theme(                                                                        # Abre os ajustes finos de aparência
     # Axes
-    axis.text.x      = element_text(angle = 45, hjust = 1, size = 9,
-                                    color = "grey20"),
-    axis.text.y      = element_text(size = 9, color = "grey20"),
-    axis.title       = element_text(size = 11, face = "bold", color = "grey10"),
-    axis.ticks       = element_line(color = "grey80", linewidth = 0.35),
+    axis.text.x      = element_text(angle = 45, hjust = 1, size = 9,            # Texto do eixo x: inclinado 45 graus, alinhado à direita (hjust = 1), tamanho 9
+                                    color = "grey20"),                          # Continuação: cor do texto cinza escuro
+    axis.text.y      = element_text(size = 9, color = "grey20"),                # Texto do eixo y: tamanho 9 e cinza escuro
+    axis.title       = element_text(size = 11, face = "bold", color = "grey10"),  # Título dos eixos: tamanho 11, negrito, cinza escuro
+    axis.ticks       = element_line(color = "grey80", linewidth = 0.35),        # Marcas (ticks) dos eixos em cinza claro, linha fina
 
     # Grid — horizontal only
-    panel.grid.major.x = element_blank(),
-    panel.grid.minor   = element_blank(),
-    panel.grid.major.y = element_line(color = "grey90", linewidth = 0.4),
-    panel.border       = element_rect(color = "grey80", linewidth = 0.5),
+    panel.grid.major.x = element_blank(),                                       # Remove as linhas de grade verticais principais
+    panel.grid.minor   = element_blank(),                                       # Remove as linhas de grade secundárias
+    panel.grid.major.y = element_line(color = "grey90", linewidth = 0.4),       # Mantém as linhas de grade horizontais principais, em cinza claro
+    panel.border       = element_rect(color = "grey80", linewidth = 0.5),       # Borda do painel em cinza claro
 
     # Legend
-    legend.position    = "top",
-    legend.title       = element_blank(),
-    legend.text        = element_text(size = 10, color = "grey20"),
-    legend.key.size    = unit(0.45, "cm"),
-    legend.spacing.x   = unit(0.3, "cm"),
+    legend.position    = "top",                                                 # Legenda no topo do gráfico
+    legend.title       = element_blank(),                                       # Remove o título da legenda
+    legend.text        = element_text(size = 10, color = "grey20"),             # Texto da legenda: tamanho 10, cinza escuro
+    legend.key.size    = unit(0.45, "cm"),                                      # Tamanho dos símbolos da legenda
+    legend.spacing.x   = unit(0.3, "cm"),                                       # Espaço horizontal entre os itens da legenda
 
     # Titles
-    plot.title         = element_text(size = 13, face = "bold", hjust = 0.5,
-                                      color = "grey10", margin = margin(b = 4)),
-    plot.subtitle      = element_text(size = 9, hjust = 0.5, color = "grey50",
-                                      margin = margin(b = 8)),
-    plot.caption       = element_text(size = 7.5, color = "grey55",
-                                      hjust = 0.5, margin = margin(t = 8)),
+    plot.title         = element_text(size = 13, face = "bold", hjust = 0.5,    # Título do gráfico: tamanho 13, negrito, centralizado (hjust = 0.5)
+                                      color = "grey10", margin = margin(b = 4)),  # Continuação: cor cinza escuro e margem inferior de 4 pontos
+    plot.subtitle      = element_text(size = 9, hjust = 0.5, color = "grey50",  # Subtítulo: tamanho 9, centralizado, cinza médio
+                                      margin = margin(b = 8)),                  # Continuação: margem inferior de 8 pontos
+    plot.caption       = element_text(size = 7.5, color = "grey55",             # Nota de rodapé: tamanho 7,5 e cinza médio
+                                      hjust = 0.5, margin = margin(t = 8)),     # Continuação: centralizada, com margem superior de 8 pontos
 
     # Background
-    plot.background    = element_rect(fill = "white", color = NA),
-    panel.background   = element_rect(fill = "white", color = NA),
-    plot.margin        = margin(14, 20, 14, 14)
-  ) +
+    plot.background    = element_rect(fill = "white", color = NA),              # Fundo geral do gráfico branco, sem borda
+    panel.background   = element_rect(fill = "white", color = NA),              # Fundo do painel branco, sem borda
+    plot.margin        = margin(14, 20, 14, 14)                                 # Margens do gráfico (topo, direita, base e esquerda)
+  ) +                                                                           # Fecha o theme
 
-  labs(
-    title    = "Percentage of Genome Occupied by SSRs per Chromosome",
-    subtitle = paste0("Genome total: ",
-                      format(TOTAL_CHR_SIZE_BP, big.mark = ","), " bp"),
-    x       = "Chromosome",
-    y       = "% Chromosome in SSRs",
-    caption = paste0("Genome average: ", round(genome_pct, 2), "%")
-  )
+  labs(                                                                         # Define os textos do gráfico
+    title    = "Percentage of Genome Occupied by SSRs per Chromosome",          # Título do gráfico
+    subtitle = paste0("Genome total: ",                                         # Subtítulo montado com paste0: texto fixo mais o tamanho total do genoma
+                      format(TOTAL_CHR_SIZE_BP, big.mark = ","), " bp"),        # Tamanho total com separador de milhar, seguido de " bp"; fecha o paste0
+    x       = "Chromosome",                                                     # Título do eixo x
+    y       = "% Chromosome in SSRs",                                           # Título do eixo y
+    caption = paste0("Genome average: ", round(genome_pct, 2), "%")             # Nota de rodapé com a média do genoma arredondada para 2 casas decimais
+  )                                                                             # Fecha o labs
 
-scatter_plot
+scatter_plot                                                                    # Exibe o gráfico na tela
 
 # Export 
-ggsave("genome_ssr_percentage_scatter.png", scatter_plot,
-       width = 220, height = 140, units = "mm", dpi = 600, bg = "white")
+ggsave("genome_ssr_percentage_scatter.png", scatter_plot,                       # Salva o gráfico em PNG com o nome indicado
+       width = 220, height = 140, units = "mm", dpi = 600, bg = "white")        # Define largura 220 mm, altura 140 mm, resolução 600 dpi e fundo branco
 
-ggsave("genome_ssr_percentage_scatter.tiff", scatter_plot,
-       width = 220, height = 140, units = "mm", dpi = 600,
-       compression = "lzw", bg = "white")
+ggsave("genome_ssr_percentage_scatter.tiff", scatter_plot,                      # Salva o mesmo gráfico em TIFF
+       width = 220, height = 140, units = "mm", dpi = 600,                      # Define largura 220 mm, altura 140 mm e resolução 600 dpi
+       compression = "lzw", bg = "white")                                       # Compressão LZW (sem perda de qualidade) e fundo branco
 ```
 
 # 13. Boxplot: STR length by motif
 
 ```{r}
 # Processing data 
-boxplot_data <- str_data %>%
-  filter(STR_type != "Other") %>%
-  mutate(
-    STR_type = factor(STR_type,
-                      levels = c("Mono", "Di", "Tri", "Tetra", "Penta",
-                                 "Hexa", "Hepta", "Octa", "Nona"))
-  )
+boxplot_data <- str_data %>%                                                    # Cria a tabela boxplot_data a partir de str_data
+  filter(STR_type != "Other") %>%                                               # filter remove os SSRs classificados como "Other" (unidade maior que 9 pb)
+  mutate(                                                                       # mutate altera a coluna STR_type
+    STR_type = factor(STR_type,                                                 # Transforma STR_type em fator para fixar a ordem das categorias no gráfico
+                      levels = c("Mono", "Di", "Tri", "Tetra", "Penta",         # Primeira parte da ordem: Mono, Di, Tri, Tetra e Penta
+                                 "Hexa", "Hepta", "Octa", "Nona"))              # Segunda parte da ordem: Hexa, Hepta, Octa e Nona; os parênteses fecham c(), factor e mutate
+  )                                                                             # Fecha o mutate
 
-boxplot_stats <- boxplot_data %>%
-  group_by(STR_type) %>%
-  summarise(
-    median_length = median(STR_length),
-    mean_length   = mean(STR_length),
-    n             = n(),
-    .groups       = "drop"
-  )
+boxplot_stats <- boxplot_data %>%                                               # Cria a tabela boxplot_stats com estatísticas de cada tipo de motivo
+  group_by(STR_type) %>%                                                        # Agrupa as linhas por tipo de SSR
+  summarise(                                                                    # summarise calcula uma linha por grupo
+    median_length = median(STR_length),                                         # median_length: mediana do comprimento dos SSRs
+    mean_length   = mean(STR_length),                                           # mean_length: média do comprimento dos SSRs
+    n             = n(),                                                        # n: número de SSRs do grupo
+    .groups       = "drop"                                                      # Remove o agrupamento ao final
+  )                                                                             # Fecha o summarise
 
 # Okabe-Ito palette 
-motif_colors <- c(
-  "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",
-  "Tetra" = "#F0E442", "Penta" = "#E69F00", "Hexa"  = "#D55E00",
-  "Hepta" = "#CC79A7", "Octa"  = "#999999", "Nona"  = "red"
-)
+motif_colors <- c(                                                              # Redefine o vetor de cores por tipo de motivo (aqui o Nona fica em vermelho)
+  "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",                # Cores de Mono, Di e Tri
+  "Tetra" = "#F0E442", "Penta" = "#E69F00", "Hexa"  = "#D55E00",                # Cores de Tetra, Penta e Hexa
+  "Hepta" = "#CC79A7", "Octa"  = "#999999", "Nona"  = "red"                     # Cores de Hepta, Octa e Nona
+)                                                                               # Fecha o c()
 
 # Versões mais escuras para a borda de cada box 
-motif_colors_dark <- c(
-  "Mono"  = "#2185C5", "Di"    = "#004E8C", "Tri"   = "#006B4E",
-  "Tetra" = "#C4B800", "Penta" = "#B07800", "Hexa"  = "#8C3A00",
-  "Hepta" = "#A0527F", "Octa"  = "#666666", "Nona"  = "darkred"
-)
+motif_colors_dark <- c(                                                         # Cria um vetor com versões mais escuras das cores, usadas na borda de cada caixa
+  "Mono"  = "#2185C5", "Di"    = "#004E8C", "Tri"   = "#006B4E",                # Cores escuras de Mono, Di e Tri
+  "Tetra" = "#C4B800", "Penta" = "#B07800", "Hexa"  = "#8C3A00",                # Cores escuras de Tetra, Penta e Hexa
+  "Hepta" = "#A0527F", "Octa"  = "#666666", "Nona"  = "darkred"                 # Cores escuras de Hepta, Octa e Nona
+)                                                                               # Fecha o c()
 
 # Anotação n= por grupo 
-n_labels <- boxplot_stats %>%
-  mutate(label = paste0("n=", format(n, big.mark = ",")))
+n_labels <- boxplot_stats %>%                                                   # Cria a tabela n_labels a partir de boxplot_stats
+  mutate(label = paste0("n=", format(n, big.mark = ",")))                       # Cria a coluna label com o texto "n=" seguido do número de SSRs do grupo, com separador de milhar
 
 # Plot 
-boxplot_plot <- ggplot(boxplot_data,
-                       aes(x = STR_type, y = STR_length, fill = STR_type)) +
+boxplot_plot <- ggplot(boxplot_data,                                            # Cria o boxplot com ggplot usando boxplot_data
+                       aes(x = STR_type, y = STR_length, fill = STR_type)) +    # Mapeia o tipo de motivo no eixo x, o comprimento no eixo y e o preenchimento da caixa pelo tipo; o + adiciona camadas
 
   # Main box
-  geom_boxplot(
-    aes(color = STR_type),
-    outlier.shape  = 21,
-    outlier.fill   = "white",
-    outlier.color  = "grey60",
-    outlier.alpha  = 0.35,
-    outlier.size   = 0.8,
-    linewidth      = 0.5,
-    width          = 0.6,
-    fatten         = 1.5    # mediana um pouco mais fina e elegante
-  ) +
+  geom_boxplot(                                                                 # Adiciona as caixas do boxplot
+    aes(color = STR_type),                                                      # A cor da borda varia conforme o tipo de motivo
+    outlier.shape  = 21,                                                        # Forma dos outliers: 21 (círculo com borda e preenchimento)
+    outlier.fill   = "white",                                                   # Preenchimento dos outliers: branco
+    outlier.color  = "grey60",                                                  # Cor da borda dos outliers: cinza
+    outlier.alpha  = 0.35,                                                      # Transparência dos outliers
+    outlier.size   = 0.8,                                                       # Tamanho dos outliers
+    linewidth      = 0.5,                                                       # Espessura das linhas da caixa
+    width          = 0.6,                                                       # Largura das caixas
+    fatten         = 1.5    # mediana um pouco mais fina e elegante             # Espessura da linha da mediana dentro da caixa (fatten); o comentário ao lado já explica o ajuste
+  ) +                                                                           # Fecha o geom_boxplot
 
   # Median as text above the box
-  stat_summary(
-    fun      = median,
-    geom     = "text",
-    aes(label = sprintf("%.0f bp", after_stat(y))),
-    vjust    = -0.6,
-    size     = 3.0,
-    color    = "grey25",
-    fontface = "bold",
-    family   = "sans"
-  ) +
+  stat_summary(                                                                 # Adiciona um valor calculado sobre cada caixa (stat_summary)
+    fun      = median,                                                          # Função calculada para cada grupo: a mediana
+    geom     = "text",                                                          # Mostra o resultado como texto
+    aes(label = sprintf("%.0f bp", after_stat(y))),                             # Texto do rótulo: o valor calculado (after_stat(y)) sem casas decimais, seguido de " bp"
+    vjust    = -0.6,                                                            # Desloca o texto para cima da caixa
+    size     = 3.0,                                                             # Tamanho do texto
+    color    = "grey25",                                                        # Cor do texto
+    fontface = "bold",                                                          # Texto em negrito
+    family   = "sans"                                                           # Família da fonte (sans)
+  ) +                                                                           # Fecha o stat_summary
 
   # n= below each box (genomic figure standard)
-  geom_text(
-    data     = n_labels,
-    aes(x = STR_type, y = -Inf, label = label),
-    vjust    = -0.5,
-    size     = 2.8,
-    color    = "grey50",
-    family   = "sans",
-    inherit.aes = FALSE
-  ) +
+  geom_text(                                                                    # Adiciona textos com o número de SSRs de cada grupo
+    data     = n_labels,                                                        # Usa a tabela n_labels
+    aes(x = STR_type, y = -Inf, label = label),                                 # Posição x pelo tipo e posição y na base do painel (-Inf); o texto vem da coluna label
+    vjust    = -0.5,                                                            # Desloca o texto um pouco para cima da base
+    size     = 2.8,                                                             # Tamanho do texto
+    color    = "grey50",                                                        # Cor do texto
+    family   = "sans",                                                          # Família da fonte (sans)
+    inherit.aes = FALSE                                                         # inherit.aes = FALSE: não herda os mapeamentos do ggplot() principal
+  ) +                                                                           # Fecha o geom_text
 
-  scale_fill_manual(values = motif_colors) +
-  scale_color_manual(values = motif_colors_dark) +
+  scale_fill_manual(values = motif_colors) +                                    # Aplica as cores de preenchimento por tipo (motif_colors)
+  scale_color_manual(values = motif_colors_dark) +                              # Aplica as cores de borda por tipo (motif_colors_dark)
 
-  scale_y_continuous(
-  labels = scales::comma,
-  expand = expansion(mult = c(0.05, 0.12))
-) +
+  scale_y_continuous(                                                           # Configura o eixo y contínuo
+  labels = scales::comma,                                                       # Usa separador de milhar nos números do eixo (scales::comma)
+  expand = expansion(mult = c(0.05, 0.12))                                      # Folga de 5% embaixo e 12% em cima do eixo
+) +                                                                             # Fecha o scale_y_continuous
 
-  theme_bw(base_size = 11) +
-  theme(
+  theme_bw(base_size = 11) +                                                    # Aplica o tema preto e branco (theme_bw) com tamanho base de fonte 11
+  theme(                                                                        # Abre os ajustes finos de aparência
     # Axes
-    axis.text.x      = element_text(size = 10, color = "grey15", face = "bold"),
-    axis.text.y      = element_text(size = 9,  color = "grey20"),
-    axis.title       = element_text(size = 11, face = "bold", color = "grey10"),
-    axis.ticks       = element_line(color = "grey80", linewidth = 0.35),
+    axis.text.x      = element_text(size = 10, color = "grey15", face = "bold"),  # Texto do eixo x: tamanho 10, cinza escuro e negrito
+    axis.text.y      = element_text(size = 9,  color = "grey20"),               # Texto do eixo y: tamanho 9 e cinza escuro
+    axis.title       = element_text(size = 11, face = "bold", color = "grey10"),  # Título dos eixos: tamanho 11, negrito, cinza escuro
+    axis.ticks       = element_line(color = "grey80", linewidth = 0.35),        # Marcas (ticks) dos eixos em cinza claro, linha fina
 
     # Grid — horizontal only
-    panel.grid.major.x = element_blank(),
-    panel.grid.minor   = element_blank(),
-    panel.grid.major.y = element_line(color = "grey92", linewidth = 0.4),
-    panel.border       = element_rect(color = "grey80", linewidth = 0.5),
+    panel.grid.major.x = element_blank(),                                       # Remove as linhas de grade verticais principais
+    panel.grid.minor   = element_blank(),                                       # Remove as linhas de grade secundárias
+    panel.grid.major.y = element_line(color = "grey92", linewidth = 0.4),       # Mantém as linhas de grade horizontais principais, em cinza claro
+    panel.border       = element_rect(color = "grey80", linewidth = 0.5),       # Borda do painel em cinza claro
 
     # No legend (color is already represented on the X-axis)
-    legend.position  = "none",
+    legend.position  = "none",                                                  # Remove a legenda
 
     # Titles
-    plot.title       = element_text(size = 13, face = "bold", hjust = 0.5,
-                                    color = "grey10", margin = margin(b = 4)),
-    plot.subtitle    = element_text(size = 9,  hjust = 0.5, color = "grey50",
-                                    margin = margin(b = 8)),
-    plot.caption     = element_text(size = 7.5, color = "grey55",
-                                    hjust = 0.5, margin = margin(t = 8)),
+    plot.title       = element_text(size = 13, face = "bold", hjust = 0.5,      # Título do gráfico: tamanho 13, negrito, centralizado (hjust = 0.5)
+                                    color = "grey10", margin = margin(b = 4)),  # Continuação: cor cinza escuro e margem inferior de 4 pontos
+    plot.subtitle    = element_text(size = 9,  hjust = 0.5, color = "grey50",   # Subtítulo: tamanho 9, centralizado, cinza médio
+                                    margin = margin(b = 8)),                    # Continuação: margem inferior de 8 pontos
+    plot.caption     = element_text(size = 7.5, color = "grey55",               # Nota de rodapé: tamanho 7,5 e cinza médio
+                                    hjust = 0.5, margin = margin(t = 8)),       # Continuação: centralizada, com margem superior de 8 pontos
 
     # Background
-    plot.background  = element_rect(fill = "white", color = NA),
-    panel.background = element_rect(fill = "white", color = NA),
-    plot.margin      = margin(14, 20, 20, 14)
-  ) +
+    plot.background  = element_rect(fill = "white", color = NA),                # Fundo geral do gráfico branco, sem borda
+    panel.background = element_rect(fill = "white", color = NA),                # Fundo do painel branco, sem borda
+    plot.margin      = margin(14, 20, 20, 14)                                   # Margens do gráfico (topo, direita, base e esquerda)
+  ) +                                                                           # Fecha o theme
 
-  labs(
-    title    = "Distribution of STR Length by Motif Type",
-    subtitle = "Median values shown above each box",
-    x        = "Motif type",
-    y        = "STR length (bp)",
-    caption  = paste0("Total STRs: ",
-                      format(sum(boxplot_stats$n), big.mark = ","))
-  )
+  labs(                                                                         # Define os textos do gráfico
+    title    = "Distribution of STR Length by Motif Type",                      # Título do gráfico
+    subtitle = "Median values shown above each box",                            # Subtítulo do gráfico
+    x        = "Motif type",                                                    # Título do eixo x
+    y        = "STR length (bp)",                                               # Título do eixo y
+    caption  = paste0("Total STRs: ",                                           # Nota de rodapé montada com paste0 (texto fixo mais o total)
+                      format(sum(boxplot_stats$n), big.mark = ","))             # Total de STRs: soma da coluna n com separador de milhar; os parênteses fecham format e paste0
+  )                                                                             # Fecha o labs
 
-boxplot_plot
+boxplot_plot                                                                    # Exibe o gráfico na tela
 
 # Export
-ggsave("str_length_by_motif_boxplot.png", boxplot_plot,
-       width = 220, height = 145, units = "mm", dpi = 600, bg = "white")
+ggsave("str_length_by_motif_boxplot.png", boxplot_plot,                         # Salva o gráfico em PNG com o nome indicado
+       width = 220, height = 145, units = "mm", dpi = 600, bg = "white")        # Define largura 220 mm, altura 145 mm, resolução 600 dpi e fundo branco
 
-ggsave("str_length_by_motif_boxplot.tiff", boxplot_plot,
-       width = 220, height = 145, units = "mm", dpi = 600,
-       compression = "lzw", bg = "white")
+ggsave("str_length_by_motif_boxplot.tiff", boxplot_plot,                        # Salva o mesmo gráfico em TIFF
+       width = 220, height = 145, units = "mm", dpi = 600,                      # Define largura 220 mm, altura 145 mm e resolução 600 dpi
+       compression = "lzw", bg = "white")                                       # Compressão LZW (sem perda de qualidade) e fundo branco
 
-cat("\n=== Analysis Complete ===\n")
-cat("All plots have been saved.\n")
+cat("\n=== Analysis Complete ===\n")                                            # Imprime a mensagem de fim da análise
+cat("All plots have been saved.\n")                                             # Imprime o aviso de que os gráficos foram salvos
 ```
 
 # 14. Physical map of motifs discovered via TRF (heatmap)
@@ -595,258 +595,257 @@ cat("All plots have been saved.\n")
 ```{r}
 # Processing data
 # Derive chromosome sizes from the discovered regions
-chrom_sizes_disc <- str_data %>%
-  group_by(Chromosome) %>%
-  summarise(size_bp = max(End), .groups = "drop") %>%
-  rename(chr = Chromosome)
+chrom_sizes_disc <- str_data %>%                                                # Cria a tabela chrom_sizes_disc a partir de str_data
+  group_by(Chromosome) %>%                                                      # Agrupa as linhas por cromossomo
+  summarise(size_bp = max(End), .groups = "drop") %>%                           # Para cada cromossomo, guarda a maior coordenada final (End) observada, usada como tamanho aproximado (é a posição do último SSR, não necessariamente o tamanho real)
+  rename(chr = Chromosome)                                                      # rename troca o nome da coluna Chromosome para chr
 
-map_data_disc <- str_data %>%
-  filter(STR_type != "Other") %>%
-  mutate(
-    chr          = Chromosome,
-    position_mb  = Start / 1e6,
-    motif_class_plot = factor(STR_type,
-                              levels = c("Mono", "Di", "Tri", "Tetra",
-                                         "Penta", "Hexa", "Hepta", "Octa", "Nona"))
-  )
+map_data_disc <- str_data %>%                                                   # Cria a tabela map_data_disc, com os dados que serão plotados no mapa
+  filter(STR_type != "Other") %>%                                               # Remove os SSRs do tipo "Other"
+  mutate(                                                                       # mutate cria as colunas abaixo
+    chr          = Chromosome,                                                  # chr: cópia da coluna Chromosome
+    position_mb  = Start / 1e6,                                                 # position_mb: posição inicial do SSR convertida para Mb (Start / 1e6)
+    motif_class_plot = factor(STR_type,                                         # motif_class_plot: tipo do SSR como fator, com ordem fixa das categorias
+                              levels = c("Mono", "Di", "Tri", "Tetra",          # Primeira parte da ordem: Mono, Di, Tri e Tetra
+                                         "Penta", "Hexa", "Hepta", "Octa", "Nona"))  # Segunda parte da ordem: Penta até Nona; os parênteses fecham c(), factor e mutate
+  )                                                                             # Fecha o mutate
 
-chrom_plot_data_disc <- chrom_sizes_disc %>%
-  mutate(size_mb = size_bp / 1e6) %>%
-  filter(chr %in% unique(map_data_disc$chr))
+chrom_plot_data_disc <- chrom_sizes_disc %>%                                    # Cria a tabela chrom_plot_data_disc a partir dos tamanhos dos cromossomos
+  mutate(size_mb = size_bp / 1e6) %>%                                           # Cria a coluna size_mb com o tamanho convertido para Mb
+  filter(chr %in% unique(map_data_disc$chr))                                    # Mantém só os cromossomos que aparecem em map_data_disc (%in% testa se o valor está na lista)
 
 # Parameter: window size
-window_mb <- 2
+window_mb <- 2                                                                  # Define o tamanho da janela de contagem em 2 Mb
 
 # Density bins
-density_data_disc <- map_data_disc %>%
-  mutate(bin = floor(position_mb / window_mb) * window_mb) %>%
-  count(chr, bin, name = "n_loci") %>%
-  left_join(chrom_plot_data_disc %>% select(chr, size_mb), by = "chr") %>%
-  group_by(chr) %>%
-  complete(bin = seq(0, max(size_mb), by = window_mb),
-           fill = list(n_loci = 0)) %>%
-  filter(bin < size_mb) %>%
-  mutate(
-    tile_top    = pmin(bin + window_mb, size_mb),
-    tile_center = (bin + tile_top) / 2,
-    tile_height = tile_top - bin
-  ) %>%
-  ungroup()
+density_data_disc <- map_data_disc %>%                                          # Cria a tabela density_data_disc, com a densidade de SSRs por janela
+  mutate(bin = floor(position_mb / window_mb) * window_mb) %>%                  # bin: início da janela de 2 Mb em que cada SSR cai (floor arredonda para baixo)
+  count(chr, bin, name = "n_loci") %>%                                          # Conta os SSRs por cromossomo e por janela, guardando em n_loci
+  left_join(chrom_plot_data_disc %>% select(chr, size_mb), by = "chr") %>%      # Junta o tamanho de cada cromossomo em Mb (coluna size_mb) pela coluna chr
+  group_by(chr) %>%                                                             # Agrupa por cromossomo
+  complete(bin = seq(0, max(size_mb), by = window_mb),                          # complete cria as janelas que não têm nenhum SSR, de 0 até o tamanho do cromossomo, de 2 em 2 Mb
+           fill = list(n_loci = 0)) %>%                                         # As janelas criadas recebem n_loci igual a 0
+  filter(bin < size_mb) %>%                                                     # Descarta janelas que começam depois do fim do cromossomo
+  mutate(                                                                       # mutate cria as colunas abaixo
+    tile_top    = pmin(bin + window_mb, size_mb),                               # tile_top: topo da janela, limitado ao fim do cromossomo (pmin pega o menor valor, elemento a elemento)
+    tile_center = (bin + tile_top) / 2,                                         # tile_center: ponto central da janela
+    tile_height = tile_top - bin                                                # tile_height: altura da janela (a última pode ser menor que 2 Mb)
+  ) %>%                                                                         # Fecha o mutate
+  ungroup()                                                                     # Remove o agrupamento
 
 # Okabe-Ito palette
-motif_colors <- c(
-  "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",
-  "Tetra" = "#F0E442", "Penta" = "#E69F00", "Hexa"  = "#D55E00",
-  "Hepta" = "#CC79A7", "Octa"  = "#999999", "Nona"  = "#2C2C2A"
-)
+motif_colors <- c(                                                              # Define o vetor de cores por tipo de motivo (paleta Okabe-Ito; neste chunk ele não é usado no gráfico)
+  "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",                # Cores de Mono, Di e Tri
+  "Tetra" = "#F0E442", "Penta" = "#E69F00", "Hexa"  = "#D55E00",                # Cores de Tetra, Penta e Hexa
+  "Hepta" = "#CC79A7", "Octa"  = "#999999", "Nona"  = "#2C2C2A"                 # Cores de Hepta, Octa e Nona
+)                                                                               # Fecha o c()
 
 # Plot
-physical_map_disc <- ggplot() +
+physical_map_disc <- ggplot() +                                                 # Cria o mapa físico (mapa de calor) com ggplot; começa vazio e cada camada traz seus próprios dados
 
   # Chromosome outline
-  geom_rect(
-    data = chrom_plot_data_disc,
-    aes(xmin = as.numeric(factor(chr)) - 0.42,
-        xmax = as.numeric(factor(chr)) + 0.42,
-        ymin = 0, ymax = size_mb),
-    fill = "grey97", color = "grey65", linewidth = 0.4
-  ) +
+  geom_rect(                                                                    # Adiciona retângulos que desenham o contorno de cada cromossomo
+    data = chrom_plot_data_disc,                                                # Usa a tabela de tamanhos dos cromossomos
+    aes(xmin = as.numeric(factor(chr)) - 0.42,                                  # Limite esquerdo do retângulo: posição do cromossomo no eixo x (número do nível do fator) menos 0,42
+        xmax = as.numeric(factor(chr)) + 0.42,                                  # Limite direito do retângulo: a mesma posição mais 0,42
+        ymin = 0, ymax = size_mb),                                              # Limites vertical: de 0 até o tamanho do cromossomo em Mb
+    fill = "grey97", color = "grey65", linewidth = 0.4                          # Preenchimento cinza muito claro, borda cinza e linha fina
+  ) +                                                                           # Fecha o geom_rect
 
   # Density heatmap
-  geom_tile(
-    data  = density_data_disc,
-    aes(x = chr, y = tile_center, fill = n_loci, height = tile_height),
-    width = 0.82
-  ) +
+  geom_tile(                                                                    # Adiciona os blocos coloridos de densidade (mapa de calor)
+    data  = density_data_disc,                                                  # Usa a tabela de densidade por janela
+    aes(x = chr, y = tile_center, fill = n_loci, height = tile_height),         # Cada bloco fica no cromossomo (x), centrado em tile_center (y), com altura tile_height e cor dada por n_loci
+    width = 0.82                                                                # Largura de cada bloco
+  ) +                                                                           # Fecha o geom_tile
 
-  scale_fill_gradientn(
-    colors = c("grey97", "#C6DBEF", "#6BAED6", "#2171B5", "#08306B"),
-    values = scales::rescale(c(0, 0.01, 0.25, 0.6, 1)),
-    name   = "SSR density\n(loci / bin)",
-    guide  = guide_colorbar(
-      barwidth     = 0.8,
-      barheight    = 8,
-      ticks        = TRUE,
-      frame.colour = "grey60"
-    )
-  ) +
+  scale_fill_gradientn(                                                         # Define a escala de cores contínua do mapa de calor
+    colors = c("grey97", "#C6DBEF", "#6BAED6", "#2171B5", "#08306B"),           # Cores do gradiente: do cinza claro ao azul escuro
+    values = scales::rescale(c(0, 0.01, 0.25, 0.6, 1)),                         # Posições (de 0 a 1) em que cada cor aparece na escala
+    name   = "SSR density\n(loci / bin)",                                       # Título da escala de cores
+    guide  = guide_colorbar(                                                    # Configura a barra de cores
+      barwidth     = 0.8,                                                       # Largura da barra
+      barheight    = 8,                                                         # Altura da barra
+      ticks        = TRUE,                                                      # Mostra as marcas na barra
+      frame.colour = "grey60"                                                   # Cor da moldura da barra
+    )                                                                           # Fecha o guide_colorbar
+  ) +                                                                           # Fecha o scale_fill_gradientn
 
-  scale_y_continuous(
-    expand = expansion(mult = c(0, 0.03)),
-    breaks = seq(0, 500, by = 50),
-    labels = function(x) paste0(x, " Mb")
-  ) +
+  scale_y_continuous(                                                           # Configura o eixo y contínuo
+    expand = expansion(mult = c(0, 0.03)),                                      # Sem folga embaixo do eixo e 3% de folga em cima
+    breaks = seq(0, 500, by = 50),                                              # Marcas do eixo de 50 em 50, de 0 até 500
+    labels = function(x) paste0(x, " Mb")                                       # Função que acrescenta " Mb" aos números do eixo
+  ) +                                                                           # Fecha o scale_y_continuous
 
-  theme_bw(base_size = 11) +
-  theme(
-    axis.text.x      = element_text(size = 9, color = "grey20",
-                                    angle = 45, hjust = 1),
-    axis.text.y      = element_text(size = 9, color = "grey20"),
-    axis.title       = element_text(size = 11, face = "bold", color = "grey10"),
-    axis.ticks       = element_line(color = "grey80", linewidth = 0.35),
+  theme_bw(base_size = 11) +                                                    # Aplica o tema preto e branco (theme_bw) com tamanho base de fonte 11
+  theme(                                                                        # Abre os ajustes finos de aparência
+    axis.text.x      = element_text(size = 9, color = "grey20",                 # Texto do eixo x: tamanho 9 e cinza escuro
+                                    angle = 45, hjust = 1),                     # Continuação: inclinado 45 graus e alinhado à direita
+    axis.text.y      = element_text(size = 9, color = "grey20"),                # Texto do eixo y: tamanho 9 e cinza escuro
+    axis.title       = element_text(size = 11, face = "bold", color = "grey10"),  # Título dos eixos: tamanho 11, negrito, cinza escuro
+    axis.ticks       = element_line(color = "grey80", linewidth = 0.35),        # Marcas (ticks) dos eixos em cinza claro, linha fina
 
-    panel.grid.major.x = element_blank(),
-    panel.grid.minor   = element_blank(),
-    panel.grid.major.y = element_line(color = "grey90", linewidth = 0.35),
-    panel.border       = element_rect(color = "grey75", linewidth = 0.5),
+    panel.grid.major.x = element_blank(),                                       # Remove as linhas de grade verticais principais
+    panel.grid.minor   = element_blank(),                                       # Remove as linhas de grade secundárias
+    panel.grid.major.y = element_line(color = "grey90", linewidth = 0.35),      # Mantém as linhas de grade horizontais principais, em cinza claro
+    panel.border       = element_rect(color = "grey75", linewidth = 0.5),       # Borda do painel em cinza
 
-    legend.position    = "right",
-    legend.title       = element_text(size = 10, face = "bold", color = "grey10"),
-    legend.text        = element_text(size = 8.5, color = "grey25"),
+    legend.position    = "right",                                               # Legenda à direita
+    legend.title       = element_text(size = 10, face = "bold", color = "grey10"),  # Título da legenda: tamanho 10, negrito, cinza escuro
+    legend.text        = element_text(size = 8.5, color = "grey25"),            # Texto da legenda: tamanho 8,5 e cinza
 
-    plot.title         = element_text(size = 13, face = "bold", hjust = 0.5,
-                                      color = "grey10", margin = margin(b = 4)),
-    plot.subtitle      = element_text(size = 9, hjust = 0.5, color = "grey50",
-                                      margin = margin(b = 8)),
-    plot.caption       = element_text(size = 7.5, color = "grey55",
-                                      hjust = 0.5, margin = margin(t = 8)),
-    plot.background    = element_rect(fill = "white", color = NA),
-    panel.background   = element_rect(fill = "white", color = NA),
-    plot.margin        = margin(14, 14, 14, 14)
-  ) +
+    plot.title         = element_text(size = 13, face = "bold", hjust = 0.5,    # Título do gráfico: tamanho 13, negrito, centralizado (hjust = 0.5)
+                                      color = "grey10", margin = margin(b = 4)),  # Continuação: cor cinza escuro e margem inferior de 4 pontos
+    plot.subtitle      = element_text(size = 9, hjust = 0.5, color = "grey50",  # Subtítulo: tamanho 9, centralizado, cinza médio
+                                      margin = margin(b = 8)),                  # Continuação: margem inferior de 8 pontos
+    plot.caption       = element_text(size = 7.5, color = "grey55",             # Nota de rodapé: tamanho 7,5 e cinza médio
+                                      hjust = 0.5, margin = margin(t = 8)),     # Continuação: centralizada, com margem superior de 8 pontos
+    plot.background    = element_rect(fill = "white", color = NA),              # Fundo geral do gráfico branco, sem borda
+    panel.background   = element_rect(fill = "white", color = NA),              # Fundo do painel branco, sem borda
+    plot.margin        = margin(14, 14, 14, 14)                                 # Margens do gráfico (topo, direita, base e esquerda)
+  ) +                                                                           # Fecha o theme
 
-  labs(
-    title    = "Heat Map: Genomic Distribution of Discovered SSRs",
-    subtitle = paste0(format(nrow(map_data_disc), big.mark = ","),
-                      " loci across ",
-                      length(unique(map_data_disc$chr)),
-                      " chromosomes  |  Window size: ", window_mb,
-                      " Mb  |  Total: ",
-                      format(TOTAL_CHR_SIZE_BP / 1e6, digits = 4), " Mb"),
-    x       = "Chromosome",
-    y       = "Position (Mb)",
-    caption = paste0("Density calculated in ", window_mb,
-                     " Mb non-overlapping windows")
-  )
+  labs(                                                                         # Define os textos do gráfico
+    title    = "Heat Map: Genomic Distribution of Discovered SSRs",             # Título do gráfico
+    subtitle = paste0(format(nrow(map_data_disc), big.mark = ","),              # Subtítulo montado com paste0: começa com o número de loci (linhas de map_data_disc), com separador de milhar
+                      " loci across ",                                          # Texto fixo " loci across "
+                      length(unique(map_data_disc$chr)),                        # Número de cromossomos distintos (unique + length)
+                      " chromosomes  |  Window size: ", window_mb,              # Texto fixo, seguido do tamanho da janela (window_mb)
+                      " Mb  |  Total: ",                                        # Texto fixo " Mb  |  Total: "
+                      format(TOTAL_CHR_SIZE_BP / 1e6, digits = 4), " Mb"),      # Tamanho total do genoma em Mb com 4 dígitos significativos; o parêntese fecha o paste0
+    x       = "Chromosome",                                                     # Título do eixo x
+    y       = "Position (Mb)",                                                  # Título do eixo y
+    caption = paste0("Density calculated in ", window_mb,                       # Nota de rodapé montada com paste0, começando com texto fixo e o tamanho da janela
+                     " Mb non-overlapping windows")                             # Texto fixo final; o parêntese fecha o paste0
+  )                                                                             # Fecha o labs
 
 # Export
-ggsave("physical_map_ssr_discovered_heat.png", physical_map_disc,
-       width = 220, height = 180, units = "mm", dpi = 600, bg = "white")
+ggsave("physical_map_ssr_discovered_heat.png", physical_map_disc,               # Salva o mapa em PNG com o nome indicado
+       width = 220, height = 180, units = "mm", dpi = 600, bg = "white")        # Define largura 220 mm, altura 180 mm, resolução 600 dpi e fundo branco
 
-ggsave("physical_map_ssr_discovered_heat.tiff", physical_map_disc,
-       width = 220, height = 180, units = "mm", dpi = 600,
-       compression = "lzw", bg = "white")
+ggsave("physical_map_ssr_discovered_heat.tiff", physical_map_disc,              # Salva o mesmo mapa em TIFF
+       width = 220, height = 180, units = "mm", dpi = 600,                      # Define largura 220 mm, altura 180 mm e resolução 600 dpi
+       compression = "lzw", bg = "white")                                       # Compressão LZW (sem perda de qualidade) e fundo branco
 ```
 
 > Versão de dist. dos motif
 
 ```{r}
 # Processing data
-chrom_sizes_disc <- str_data %>%
-  group_by(Chromosome) %>%
-  summarise(size_bp = max(End), .groups = "drop") %>%
-  rename(chr = Chromosome)
+chrom_sizes_disc <- str_data %>%                                                # Cria a tabela chrom_sizes_disc a partir de str_data
+  group_by(Chromosome) %>%                                                      # Agrupa as linhas por cromossomo
+  summarise(size_bp = max(End), .groups = "drop") %>%                           # Para cada cromossomo, guarda a maior coordenada final (End) observada, usada como tamanho aproximado
+  rename(chr = Chromosome)                                                      # rename troca o nome da coluna Chromosome para chr
 
-map_data_disc <- str_data %>%
-  filter(STR_type != "Other") %>%
-  mutate(
-    chr              = Chromosome,
-    position_mb      = Start / 1e6,
-    motif_class_plot = factor(STR_type,
-                              levels = c("Mono", "Di", "Tri", "Tetra",
-                                         "Penta", "Hexa", "Hepta", "Octa", "Nona"))
-  )
+map_data_disc <- str_data %>%                                                   # Cria a tabela map_data_disc, com os dados que serão plotados no mapa
+  filter(STR_type != "Other") %>%                                               # Remove os SSRs do tipo "Other"
+  mutate(                                                                       # mutate cria as colunas abaixo
+    chr              = Chromosome,                                              # chr: cópia da coluna Chromosome
+    position_mb      = Start / 1e6,                                             # position_mb: posição inicial do SSR convertida para Mb
+    motif_class_plot = factor(STR_type,                                         # motif_class_plot: tipo do SSR como fator, com ordem fixa das categorias
+                              levels = c("Mono", "Di", "Tri", "Tetra",          # Primeira parte da ordem: Mono, Di, Tri e Tetra
+                                         "Penta", "Hexa", "Hepta", "Octa", "Nona"))  # Segunda parte da ordem: Penta até Nona; os parênteses fecham c(), factor e mutate
+  )                                                                             # Fecha o mutate
 
-chrom_plot_data_disc <- chrom_sizes_disc %>%
-  mutate(size_mb = size_bp / 1e6) %>%
-  filter(chr %in% unique(map_data_disc$chr))
+chrom_plot_data_disc <- chrom_sizes_disc %>%                                    # Cria a tabela chrom_plot_data_disc a partir dos tamanhos dos cromossomos
+  mutate(size_mb = size_bp / 1e6) %>%                                           # Cria a coluna size_mb com o tamanho convertido para Mb
+  filter(chr %in% unique(map_data_disc$chr))                                    # Mantém só os cromossomos que aparecem em map_data_disc
 
 # Okabe-Ito palette
-motif_colors <- c(
-  "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",
-  "Tetra" = "#F0E442", "Penta" = "#E69F00", "Hexa"  = "#D55E00",
-  "Hepta" = "#CC79A7", "Octa"  = "#999999", "Nona"  = "#2C2C2A"
-)
+motif_colors <- c(                                                              # Define o vetor de cores por tipo de motivo (paleta Okabe-Ito)
+  "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",                # Cores de Mono, Di e Tri
+  "Tetra" = "#F0E442", "Penta" = "#E69F00", "Hexa"  = "#D55E00",                # Cores de Tetra, Penta e Hexa
+  "Hepta" = "#CC79A7", "Octa"  = "#999999", "Nona"  = "#2C2C2A"                 # Cores de Hepta, Octa e Nona
+)                                                                               # Fecha o c()
 
 # Legend com n por motif
-motif_n <- map_data_disc %>%
-  count(motif_class_plot, name = "n") %>%
-  mutate(label = paste0(motif_class_plot, "  (n=", format(n, big.mark = ","), ")"))
+motif_n <- map_data_disc %>%                                                    # Cria a tabela motif_n com o número de loci de cada tipo
+  count(motif_class_plot, name = "n") %>%                                       # count conta as linhas de cada tipo de motivo e guarda em n
+  mutate(label = paste0(motif_class_plot, "  (n=", format(n, big.mark = ","), ")"))  # Cria a coluna label com o texto da legenda: tipo, " (n=" e o número com separador de milhar
 
-legend_labels <- setNames(motif_n$label, motif_n$motif_class_plot)
+legend_labels <- setNames(motif_n$label, motif_n$motif_class_plot)              # Cria os textos da legenda e dá a cada um o nome do tipo correspondente (setNames)
 
 # Plot
-physical_map_disc <- ggplot() +
+physical_map_disc <- ggplot() +                                                 # Cria o mapa físico com ggplot; começa vazio e cada camada traz seus próprios dados
 
   # Chromosome outline
-  geom_rect(
-    data = chrom_plot_data_disc,
-    aes(xmin = as.numeric(factor(chr)) - 0.38,
-        xmax = as.numeric(factor(chr)) + 0.38,
-        ymin = 0, ymax = size_mb),
-    fill      = "grey96",
-    color     = "grey70",
-    linewidth = 0.4
-  ) +
+  geom_rect(                                                                    # Adiciona retângulos que desenham o contorno de cada cromossomo
+    data = chrom_plot_data_disc,                                                # Usa a tabela de tamanhos dos cromossomos
+    aes(xmin = as.numeric(factor(chr)) - 0.38,                                  # Limite esquerdo do retângulo: posição do cromossomo no eixo x menos 0,38
+        xmax = as.numeric(factor(chr)) + 0.38,                                  # Limite direito do retângulo: a mesma posição mais 0,38
+        ymin = 0, ymax = size_mb),                                              # Limites verticais: de 0 até o tamanho do cromossomo em Mb
+    fill      = "grey96",                                                       # Preenchimento cinza muito claro
+    color     = "grey70",                                                       # Borda cinza
+    linewidth = 0.4                                                             # Linha fina
+  ) +                                                                           # Fecha o geom_rect
 
   # Locus marks by motif
-  geom_linerange(
-    data = map_data_disc,
-    aes(x     = chr,
-        ymin  = position_mb,
-        ymax  = position_mb + 0.08,
-        color = motif_class_plot),
-    linewidth = 18.0,
-    alpha     = 10.0
-  ) +
+  geom_linerange(                                                               # Adiciona traços verticais (geom_linerange), um por SSR
+    data = map_data_disc,                                                       # Usa a tabela com todos os SSRs
+    aes(x     = chr,                                                            # Posição x: o cromossomo
+        ymin  = position_mb,                                                    # Início do traço: posição do SSR em Mb
+        ymax  = position_mb + 0.08,                                             # Fim do traço: posição do SSR somada a 0,08 Mb
+        color = motif_class_plot),                                              # Cor do traço pelo tipo de motivo
+    linewidth = 18.0,                                                           # Espessura do traço (valor alto, para cada marca ocupar a largura do cromossomo)
+    alpha     = 10.0                                                            # Transparência (alpha); o valor usual vai de 0 a 1, e 10 está fora dessa faixa
+  ) +                                                                           # Fecha o geom_linerange
 
-  scale_color_manual(values = motif_colors, labels = legend_labels,
-                     name = "Motif type") +
+  scale_color_manual(values = motif_colors, labels = legend_labels,             # Aplica as cores de motif_colors e os textos de legend_labels na legenda
+                     name = "Motif type") +                                     # Define o título da legenda: "Motif type"
 
-  scale_y_continuous(
-    expand = expansion(mult = c(0, 0.03)),
-    breaks = seq(0, 500, by = 50),
-    labels = function(x) paste0(x, " Mb")
-  ) +
+  scale_y_continuous(                                                           # Configura o eixo y contínuo
+    expand = expansion(mult = c(0, 0.03)),                                      # Sem folga embaixo do eixo e 3% de folga em cima
+    breaks = seq(0, 500, by = 50),                                              # Marcas do eixo de 50 em 50, de 0 até 500
+    labels = function(x) paste0(x, " Mb")                                       # Função que acrescenta " Mb" aos números do eixo
+  ) +                                                                           # Fecha o scale_y_continuous
 
-  theme_bw(base_size = 11) +
-  theme(
-    axis.text.x        = element_text(size = 9, color = "grey20",
-                                      angle = 45, hjust = 1),
-    axis.text.y        = element_text(size = 9, color = "grey20"),
-    axis.title         = element_text(size = 11, face = "bold", color = "grey10"),
-    axis.ticks         = element_line(color = "grey80", linewidth = 0.35),
+  theme_bw(base_size = 11) +                                                    # Aplica o tema preto e branco (theme_bw) com tamanho base de fonte 11
+  theme(                                                                        # Abre os ajustes finos de aparência
+    axis.text.x        = element_text(size = 9, color = "grey20",               # Texto do eixo x: tamanho 9 e cinza escuro
+                                      angle = 45, hjust = 1),                   # Continuação: inclinado 45 graus e alinhado à direita
+    axis.text.y        = element_text(size = 9, color = "grey20"),              # Texto do eixo y: tamanho 9 e cinza escuro
+    axis.title         = element_text(size = 11, face = "bold", color = "grey10"),  # Título dos eixos: tamanho 11, negrito, cinza escuro
+    axis.ticks         = element_line(color = "grey80", linewidth = 0.35),      # Marcas (ticks) dos eixos em cinza claro, linha fina
 
-    panel.grid.major.x = element_blank(),
-    panel.grid.minor   = element_blank(),
-    panel.grid.major.y = element_line(color = "grey90", linewidth = 0.35),
-    panel.border       = element_rect(color = "grey75", linewidth = 0.5),
+    panel.grid.major.x = element_blank(),                                       # Remove as linhas de grade verticais principais
+    panel.grid.minor   = element_blank(),                                       # Remove as linhas de grade secundárias
+    panel.grid.major.y = element_line(color = "grey90", linewidth = 0.35),      # Mantém as linhas de grade horizontais principais, em cinza claro
+    panel.border       = element_rect(color = "grey75", linewidth = 0.5),       # Borda do painel em cinza
 
-    legend.position    = "right",
-    legend.title       = element_text(size = 10, face = "bold", color = "grey10"),
-    legend.text        = element_text(size = 8.5, color = "grey25"),
-    legend.key.size    = unit(0.4, "cm"),
-    legend.spacing.y   = unit(0.15, "cm"),
+    legend.position    = "right",                                               # Legenda à direita
+    legend.title       = element_text(size = 10, face = "bold", color = "grey10"),  # Título da legenda: tamanho 10, negrito, cinza escuro
+    legend.text        = element_text(size = 8.5, color = "grey25"),            # Texto da legenda: tamanho 8,5 e cinza
+    legend.key.size    = unit(0.4, "cm"),                                       # Tamanho dos quadradinhos de cor da legenda
+    legend.spacing.y   = unit(0.15, "cm"),                                      # Espaço vertical entre os itens da legenda
 
-    plot.title         = element_text(size = 13, face = "bold", hjust = 0.5,
-                                      color = "grey10", margin = margin(b = 4)),
-    plot.subtitle      = element_text(size = 9, hjust = 0.5, color = "grey50",
-                                      margin = margin(b = 8)),
-    plot.caption       = element_text(size = 7.5, color = "grey55",
-                                      hjust = 0.5, margin = margin(t = 8)),
-    plot.background    = element_rect(fill = "white", color = NA),
-    panel.background   = element_rect(fill = "white", color = NA),
-    plot.margin        = margin(14, 14, 14, 14)
-  ) +
+    plot.title         = element_text(size = 13, face = "bold", hjust = 0.5,    # Título do gráfico: tamanho 13, negrito, centralizado (hjust = 0.5)
+                                      color = "grey10", margin = margin(b = 4)),  # Continuação: cor cinza escuro e margem inferior de 4 pontos
+    plot.subtitle      = element_text(size = 9, hjust = 0.5, color = "grey50",  # Subtítulo: tamanho 9, centralizado, cinza médio
+                                      margin = margin(b = 8)),                  # Continuação: margem inferior de 8 pontos
+    plot.caption       = element_text(size = 7.5, color = "grey55",             # Nota de rodapé: tamanho 7,5 e cinza médio
+                                      hjust = 0.5, margin = margin(t = 8)),     # Continuação: centralizada, com margem superior de 8 pontos
+    plot.background    = element_rect(fill = "white", color = NA),              # Fundo geral do gráfico branco, sem borda
+    panel.background   = element_rect(fill = "white", color = NA),              # Fundo do painel branco, sem borda
+    plot.margin        = margin(14, 14, 14, 14)                                 # Margens do gráfico (topo, direita, base e esquerda)
+  ) +                                                                           # Fecha o theme
 
-  labs(
-    title    = "Physical Map: Genomic Distribution of Discovered SSRs",
-    subtitle = paste0(format(nrow(map_data_disc), big.mark = ","),
-                      " loci across ",
-                      length(unique(map_data_disc$chr)),
-                      " chromosomes  |  Total: ",
-                      format(TOTAL_CHR_SIZE_BP / 1e6, digits = 4), " Mb"),
-    x       = "Chromosome",
-    y       = "Position (Mb)",
-    caption = "Each mark represents one SSR locus"
-  )
+  labs(                                                                         # Define os textos do gráfico
+    title    = "Physical Map: Genomic Distribution of Discovered SSRs",         # Título do gráfico
+    subtitle = paste0(format(nrow(map_data_disc), big.mark = ","),              # Subtítulo montado com paste0: começa com o número de loci, com separador de milhar
+                      " loci across ",                                          # Texto fixo " loci across "
+                      length(unique(map_data_disc$chr)),                        # Número de cromossomos distintos (unique + length)
+                      " chromosomes  |  Total: ",                               # Texto fixo " chromosomes  |  Total: "
+                      format(TOTAL_CHR_SIZE_BP / 1e6, digits = 4), " Mb"),      # Tamanho total do genoma em Mb com 4 dígitos significativos; o parêntese fecha o paste0
+    x       = "Chromosome",                                                     # Título do eixo x
+    y       = "Position (Mb)",                                                  # Título do eixo y
+    caption = "Each mark represents one SSR locus"                              # Nota de rodapé do gráfico
+  )                                                                             # Fecha o labs
 
 # Export
-ggsave("physical_map_ssr_discovered.png", physical_map_disc,
-       width = 220, height = 180, units = "mm", dpi = 600, bg = "white")
+ggsave("physical_map_ssr_discovered.png", physical_map_disc,                    # Salva o mapa em PNG com o nome indicado
+       width = 220, height = 180, units = "mm", dpi = 600, bg = "white")        # Define largura 220 mm, altura 180 mm, resolução 600 dpi e fundo branco
 
-ggsave("physical_map_ssr_discovered.tiff", physical_map_disc,
-       width = 220, height = 180, units = "mm", dpi = 600,
-       compression = "lzw", bg = "white")
+ggsave("physical_map_ssr_discovered.tiff", physical_map_disc,                   # Salva o mesmo mapa em TIFF
+       width = 220, height = 180, units = "mm", dpi = 600,                      # Define largura 220 mm, altura 180 mm e resolução 600 dpi
+       compression = "lzw", bg = "white")                                       # Compressão LZW (sem perda de qualidade) e fundo branco
 ```
-
