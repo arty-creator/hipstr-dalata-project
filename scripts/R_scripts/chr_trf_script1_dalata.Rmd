@@ -34,6 +34,7 @@ library(ggplot2)
 library(tidyr)
 library(ggrepel)
 library(tidyverse)
+library(patchwork)   # Carrega o patchwork, pacote que junta vários ggplots em uma só figura (usado no item 14)
 ```
 
 # 1. Read the data
@@ -590,21 +591,21 @@ cat("\n=== Analysis Complete ===\n")                                            
 cat("All plots have been saved.\n")                                             # Imprime o aviso de que os gráficos foram salvos
 ```
 
-# 14. Physical map of motifs discovered via TRF (heatmap)
+# 14. Physical map of SSRs discovered via TRF (heat map, motif map and side-by-side figure)
 
 ```{r}
-# Processing data
+# Processing data (feito uma única vez e usado pelos dois mapas)
 # Derive chromosome sizes from the discovered regions
 chrom_sizes_disc <- str_data %>%                                                # Cria a tabela chrom_sizes_disc a partir de str_data
   group_by(Chromosome) %>%                                                      # Agrupa as linhas por cromossomo
   summarise(size_bp = max(End), .groups = "drop") %>%                           # Para cada cromossomo, guarda a maior coordenada final (End) observada, usada como tamanho aproximado (é a posição do último SSR, não necessariamente o tamanho real)
   rename(chr = Chromosome)                                                      # rename troca o nome da coluna Chromosome para chr
 
-map_data_disc <- str_data %>%                                                   # Cria a tabela map_data_disc, com os dados que serão plotados no mapa
+map_data_disc <- str_data %>%                                                   # Cria a tabela map_data_disc, com os dados que serão plotados nos mapas
   filter(STR_type != "Other") %>%                                               # Remove os SSRs do tipo "Other"
   mutate(                                                                       # mutate cria as colunas abaixo
-    chr          = Chromosome,                                                  # chr: cópia da coluna Chromosome
-    position_mb  = Start / 1e6,                                                 # position_mb: posição inicial do SSR convertida para Mb (Start / 1e6)
+    chr              = Chromosome,                                              # chr: cópia da coluna Chromosome
+    position_mb      = Start / 1e6,                                             # position_mb: posição inicial do SSR convertida para Mb (Start / 1e6)
     motif_class_plot = factor(STR_type,                                         # motif_class_plot: tipo do SSR como fator, com ordem fixa das categorias
                               levels = c("Mono", "Di", "Tri", "Tetra",          # Primeira parte da ordem: Mono, Di, Tri e Tetra
                                          "Penta", "Hexa", "Hepta", "Octa", "Nona"))  # Segunda parte da ordem: Penta até Nona; os parênteses fecham c(), factor e mutate
@@ -617,7 +618,7 @@ chrom_plot_data_disc <- chrom_sizes_disc %>%                                    
 # Parameter: window size
 window_mb <- 2                                                                  # Define o tamanho da janela de contagem em 2 Mb
 
-# Density bins
+# Density bins (usados só no mapa de calor)
 density_data_disc <- map_data_disc %>%                                          # Cria a tabela density_data_disc, com a densidade de SSRs por janela
   mutate(bin = floor(position_mb / window_mb) * window_mb) %>%                  # bin: início da janela de 2 Mb em que cada SSR cai (floor arredonda para baixo)
   count(chr, bin, name = "n_loci") %>%                                          # Conta os SSRs por cromossomo e por janela, guardando em n_loci
@@ -633,22 +634,80 @@ density_data_disc <- map_data_disc %>%                                          
   ) %>%                                                                         # Fecha o mutate
   ungroup()                                                                     # Remove o agrupamento
 
-# Okabe-Ito palette
-motif_colors <- c(                                                              # Define o vetor de cores por tipo de motivo (paleta Okabe-Ito; neste chunk ele não é usado no gráfico)
+# Okabe-Ito palette (usada só no mapa de motifs)
+motif_colors <- c(                                                              # Define o vetor de cores por tipo de motivo (paleta Okabe-Ito)
   "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",                # Cores de Mono, Di e Tri
   "Tetra" = "#F0E442", "Penta" = "#E69F00", "Hexa"  = "#D55E00",                # Cores de Tetra, Penta e Hexa
   "Hepta" = "#CC79A7", "Octa"  = "#999999", "Nona"  = "#2C2C2A"                 # Cores de Hepta, Octa e Nona
 )                                                                               # Fecha o c()
 
-# Plot
-physical_map_disc <- ggplot() +                                                 # Cria o mapa físico (mapa de calor) com ggplot; começa vazio e cada camada traz seus próprios dados
+# Legend com n por motif (usada só no mapa de motifs)
+motif_n <- map_data_disc %>%                                                    # Cria a tabela motif_n com o número de loci de cada tipo
+  count(motif_class_plot, name = "n") %>%                                       # count conta as linhas de cada tipo de motivo e guarda em n
+  mutate(label = paste0(motif_class_plot, "  (n=", format(n, big.mark = ","), ")"))  # Cria a coluna label com o texto da legenda: tipo, " (n=" e o número com separador de milhar
+
+legend_labels <- setNames(motif_n$label, motif_n$motif_class_plot)              # Cria os textos da legenda e dá a cada um o nome do tipo correspondente (setNames)
+
+# Subtítulo com o resumo dos loci (usado no mapa de motifs e na figura lado a lado)
+resumo_loci <- paste0(format(nrow(map_data_disc), big.mark = ","),              # Texto de resumo montado com paste0: começa com o número de loci, com separador de milhar
+                      " loci across ",                                          # Texto fixo " loci across "
+                      length(unique(map_data_disc$chr)),                        # Número de cromossomos distintos (unique + length)
+                      " chromosomes  |  Total: ",                               # Texto fixo " chromosomes  |  Total: "
+                      format(TOTAL_CHR_SIZE_BP / 1e6, digits = 4), " Mb")       # Tamanho total do genoma em Mb com 4 dígitos significativos; o parêntese fecha o paste0
+
+# Elementos visuais compartilhados pelos dois mapas
+scale_y_mb <- scale_y_continuous(                                               # Cria a escala do eixo y (em Mb), reaproveitada nos dois mapas
+  expand = expansion(mult = c(0, 0.03)),                                        # Sem folga embaixo do eixo e 3% de folga em cima
+  breaks = seq(0, 500, by = 50),                                                # Marcas do eixo de 50 em 50, de 0 até 500
+  labels = function(x) paste0(x, " Mb")                                         # Função que acrescenta " Mb" aos números do eixo
+)                                                                               # Fecha o scale_y_continuous
+
+theme_map <- theme_bw(base_size = 11) +                                         # Cria o tema comum dos mapas a partir do theme_bw com tamanho base de fonte 11
+  theme(                                                                        # Abre os ajustes finos de aparência
+    axis.text.x        = element_text(size = 9, color = "grey20",               # Texto do eixo x: tamanho 9 e cinza escuro
+                                      angle = 45, hjust = 1),                   # Continuação: inclinado 45 graus e alinhado à direita
+    axis.text.y        = element_text(size = 9, color = "grey20"),              # Texto do eixo y: tamanho 9 e cinza escuro
+    axis.title         = element_text(size = 11, face = "bold", color = "grey10"),  # Título dos eixos: tamanho 11, negrito, cinza escuro
+    axis.ticks         = element_line(color = "grey80", linewidth = 0.35),      # Marcas (ticks) dos eixos em cinza claro, linha fina
+
+    panel.grid.major.x = element_blank(),                                       # Remove as linhas de grade verticais principais
+    panel.grid.minor   = element_blank(),                                       # Remove as linhas de grade secundárias
+    panel.grid.major.y = element_line(color = "grey90", linewidth = 0.35),      # Mantém as linhas de grade horizontais principais, em cinza claro
+    panel.border       = element_rect(color = "grey75", linewidth = 0.5),       # Borda do painel em cinza
+
+    legend.position    = "right",                                               # Legenda à direita
+    legend.title       = element_text(size = 10, face = "bold", color = "grey10"),  # Título da legenda: tamanho 10, negrito, cinza escuro
+    legend.text        = element_text(size = 8.5, color = "grey25"),            # Texto da legenda: tamanho 8,5 e cinza
+
+    plot.title         = element_text(size = 13, face = "bold", hjust = 0.5,    # Título do gráfico: tamanho 13, negrito, centralizado (hjust = 0.5)
+                                      color = "grey10", margin = margin(b = 4)),  # Continuação: cor cinza escuro e margem inferior de 4 pontos
+    plot.subtitle      = element_text(size = 9, hjust = 0.5, color = "grey50",  # Subtítulo: tamanho 9, centralizado, cinza médio
+                                      margin = margin(b = 8)),                  # Continuação: margem inferior de 8 pontos
+    plot.caption       = element_text(size = 7.5, color = "grey55",             # Nota de rodapé: tamanho 7,5 e cinza médio
+                                      hjust = 0.5, margin = margin(t = 8)),     # Continuação: centralizada, com margem superior de 8 pontos
+    plot.background    = element_rect(fill = "white", color = NA),              # Fundo geral do gráfico branco, sem borda
+    panel.background   = element_rect(fill = "white", color = NA),              # Fundo do painel branco, sem borda
+    plot.margin        = margin(14, 14, 14, 14)                                 # Margens do gráfico (topo, direita, base e esquerda)
+  )                                                                             # Fecha o theme
+
+# Função para salvar cada figura em PNG e em TIFF
+salvar_figura <- function(grafico, nome, largura, altura) {                     # Define a função salvar_figura, que recebe o gráfico, o nome base do arquivo e as dimensões em mm
+  ggsave(paste0(nome, ".png"), grafico,                                         # Salva o gráfico em PNG (paste0 junta o nome base com a extensão .png)
+         width = largura, height = altura, units = "mm", dpi = 600, bg = "white")  # Usa a largura e a altura recebidas, resolução 600 dpi e fundo branco
+  ggsave(paste0(nome, ".tiff"), grafico,                                        # Salva o mesmo gráfico em TIFF
+         width = largura, height = altura, units = "mm", dpi = 600,             # Usa a mesma largura, altura e resolução do PNG
+         compression = "lzw", bg = "white")                                     # Compressão LZW (sem perda de qualidade) e fundo branco
+}                                                                               # Fecha a função
+
+# Plot 1: heat map of SSR density
+physical_map_heat <- ggplot() +                                                 # Cria o mapa de calor com ggplot; começa vazio e cada camada traz seus próprios dados
 
   # Chromosome outline
   geom_rect(                                                                    # Adiciona retângulos que desenham o contorno de cada cromossomo
     data = chrom_plot_data_disc,                                                # Usa a tabela de tamanhos dos cromossomos
     aes(xmin = as.numeric(factor(chr)) - 0.42,                                  # Limite esquerdo do retângulo: posição do cromossomo no eixo x (número do nível do fator) menos 0,42
         xmax = as.numeric(factor(chr)) + 0.42,                                  # Limite direito do retângulo: a mesma posição mais 0,42
-        ymin = 0, ymax = size_mb),                                              # Limites vertical: de 0 até o tamanho do cromossomo em Mb
+        ymin = 0, ymax = size_mb),                                              # Limites verticais: de 0 até o tamanho do cromossomo em Mb
     fill = "grey97", color = "grey65", linewidth = 0.4                          # Preenchimento cinza muito claro, borda cinza e linha fina
   ) +                                                                           # Fecha o geom_rect
 
@@ -671,39 +730,8 @@ physical_map_disc <- ggplot() +                                                 
     )                                                                           # Fecha o guide_colorbar
   ) +                                                                           # Fecha o scale_fill_gradientn
 
-  scale_y_continuous(                                                           # Configura o eixo y contínuo
-    expand = expansion(mult = c(0, 0.03)),                                      # Sem folga embaixo do eixo e 3% de folga em cima
-    breaks = seq(0, 500, by = 50),                                              # Marcas do eixo de 50 em 50, de 0 até 500
-    labels = function(x) paste0(x, " Mb")                                       # Função que acrescenta " Mb" aos números do eixo
-  ) +                                                                           # Fecha o scale_y_continuous
-
-  theme_bw(base_size = 11) +                                                    # Aplica o tema preto e branco (theme_bw) com tamanho base de fonte 11
-  theme(                                                                        # Abre os ajustes finos de aparência
-    axis.text.x      = element_text(size = 9, color = "grey20",                 # Texto do eixo x: tamanho 9 e cinza escuro
-                                    angle = 45, hjust = 1),                     # Continuação: inclinado 45 graus e alinhado à direita
-    axis.text.y      = element_text(size = 9, color = "grey20"),                # Texto do eixo y: tamanho 9 e cinza escuro
-    axis.title       = element_text(size = 11, face = "bold", color = "grey10"),  # Título dos eixos: tamanho 11, negrito, cinza escuro
-    axis.ticks       = element_line(color = "grey80", linewidth = 0.35),        # Marcas (ticks) dos eixos em cinza claro, linha fina
-
-    panel.grid.major.x = element_blank(),                                       # Remove as linhas de grade verticais principais
-    panel.grid.minor   = element_blank(),                                       # Remove as linhas de grade secundárias
-    panel.grid.major.y = element_line(color = "grey90", linewidth = 0.35),      # Mantém as linhas de grade horizontais principais, em cinza claro
-    panel.border       = element_rect(color = "grey75", linewidth = 0.5),       # Borda do painel em cinza
-
-    legend.position    = "right",                                               # Legenda à direita
-    legend.title       = element_text(size = 10, face = "bold", color = "grey10"),  # Título da legenda: tamanho 10, negrito, cinza escuro
-    legend.text        = element_text(size = 8.5, color = "grey25"),            # Texto da legenda: tamanho 8,5 e cinza
-
-    plot.title         = element_text(size = 13, face = "bold", hjust = 0.5,    # Título do gráfico: tamanho 13, negrito, centralizado (hjust = 0.5)
-                                      color = "grey10", margin = margin(b = 4)),  # Continuação: cor cinza escuro e margem inferior de 4 pontos
-    plot.subtitle      = element_text(size = 9, hjust = 0.5, color = "grey50",  # Subtítulo: tamanho 9, centralizado, cinza médio
-                                      margin = margin(b = 8)),                  # Continuação: margem inferior de 8 pontos
-    plot.caption       = element_text(size = 7.5, color = "grey55",             # Nota de rodapé: tamanho 7,5 e cinza médio
-                                      hjust = 0.5, margin = margin(t = 8)),     # Continuação: centralizada, com margem superior de 8 pontos
-    plot.background    = element_rect(fill = "white", color = NA),              # Fundo geral do gráfico branco, sem borda
-    panel.background   = element_rect(fill = "white", color = NA),              # Fundo do painel branco, sem borda
-    plot.margin        = margin(14, 14, 14, 14)                                 # Margens do gráfico (topo, direita, base e esquerda)
-  ) +                                                                           # Fecha o theme
+  scale_y_mb +                                                                  # Aplica a escala do eixo y definida acima (em Mb)
+  theme_map +                                                                   # Aplica o tema comum definido acima
 
   labs(                                                                         # Define os textos do gráfico
     title    = "Heat Map: Genomic Distribution of Discovered SSRs",             # Título do gráfico
@@ -719,54 +747,10 @@ physical_map_disc <- ggplot() +                                                 
                      " Mb non-overlapping windows")                             # Texto fixo final; o parêntese fecha o paste0
   )                                                                             # Fecha o labs
 
-# Export
-ggsave("physical_map_ssr_discovered_heat.png", physical_map_disc,               # Salva o mapa em PNG com o nome indicado
-       width = 220, height = 180, units = "mm", dpi = 600, bg = "white")        # Define largura 220 mm, altura 180 mm, resolução 600 dpi e fundo branco
+salvar_figura(physical_map_heat, "physical_map_ssr_discovered_heat", 220, 180)  # Salva o mapa de calor em PNG e TIFF (220 mm de largura e 180 mm de altura)
 
-ggsave("physical_map_ssr_discovered_heat.tiff", physical_map_disc,              # Salva o mesmo mapa em TIFF
-       width = 220, height = 180, units = "mm", dpi = 600,                      # Define largura 220 mm, altura 180 mm e resolução 600 dpi
-       compression = "lzw", bg = "white")                                       # Compressão LZW (sem perda de qualidade) e fundo branco
-```
-
-> Versão de dist. dos motif
-
-```{r}
-# Processing data
-chrom_sizes_disc <- str_data %>%                                                # Cria a tabela chrom_sizes_disc a partir de str_data
-  group_by(Chromosome) %>%                                                      # Agrupa as linhas por cromossomo
-  summarise(size_bp = max(End), .groups = "drop") %>%                           # Para cada cromossomo, guarda a maior coordenada final (End) observada, usada como tamanho aproximado
-  rename(chr = Chromosome)                                                      # rename troca o nome da coluna Chromosome para chr
-
-map_data_disc <- str_data %>%                                                   # Cria a tabela map_data_disc, com os dados que serão plotados no mapa
-  filter(STR_type != "Other") %>%                                               # Remove os SSRs do tipo "Other"
-  mutate(                                                                       # mutate cria as colunas abaixo
-    chr              = Chromosome,                                              # chr: cópia da coluna Chromosome
-    position_mb      = Start / 1e6,                                             # position_mb: posição inicial do SSR convertida para Mb
-    motif_class_plot = factor(STR_type,                                         # motif_class_plot: tipo do SSR como fator, com ordem fixa das categorias
-                              levels = c("Mono", "Di", "Tri", "Tetra",          # Primeira parte da ordem: Mono, Di, Tri e Tetra
-                                         "Penta", "Hexa", "Hepta", "Octa", "Nona"))  # Segunda parte da ordem: Penta até Nona; os parênteses fecham c(), factor e mutate
-  )                                                                             # Fecha o mutate
-
-chrom_plot_data_disc <- chrom_sizes_disc %>%                                    # Cria a tabela chrom_plot_data_disc a partir dos tamanhos dos cromossomos
-  mutate(size_mb = size_bp / 1e6) %>%                                           # Cria a coluna size_mb com o tamanho convertido para Mb
-  filter(chr %in% unique(map_data_disc$chr))                                    # Mantém só os cromossomos que aparecem em map_data_disc
-
-# Okabe-Ito palette
-motif_colors <- c(                                                              # Define o vetor de cores por tipo de motivo (paleta Okabe-Ito)
-  "Mono"  = "#56B4E9", "Di"    = "#0072B2", "Tri"   = "#009E73",                # Cores de Mono, Di e Tri
-  "Tetra" = "#F0E442", "Penta" = "#E69F00", "Hexa"  = "#D55E00",                # Cores de Tetra, Penta e Hexa
-  "Hepta" = "#CC79A7", "Octa"  = "#999999", "Nona"  = "#2C2C2A"                 # Cores de Hepta, Octa e Nona
-)                                                                               # Fecha o c()
-
-# Legend com n por motif
-motif_n <- map_data_disc %>%                                                    # Cria a tabela motif_n com o número de loci de cada tipo
-  count(motif_class_plot, name = "n") %>%                                       # count conta as linhas de cada tipo de motivo e guarda em n
-  mutate(label = paste0(motif_class_plot, "  (n=", format(n, big.mark = ","), ")"))  # Cria a coluna label com o texto da legenda: tipo, " (n=" e o número com separador de milhar
-
-legend_labels <- setNames(motif_n$label, motif_n$motif_class_plot)              # Cria os textos da legenda e dá a cada um o nome do tipo correspondente (setNames)
-
-# Plot
-physical_map_disc <- ggplot() +                                                 # Cria o mapa físico com ggplot; começa vazio e cada camada traz seus próprios dados
+# Plot 2: map of SSR loci by motif type
+physical_map_motif <- ggplot() +                                                # Cria o mapa de motifs com ggplot; começa vazio e cada camada traz seus próprios dados
 
   # Chromosome outline
   geom_rect(                                                                    # Adiciona retângulos que desenham o contorno de cada cromossomo
@@ -793,59 +777,38 @@ physical_map_disc <- ggplot() +                                                 
   scale_color_manual(values = motif_colors, labels = legend_labels,             # Aplica as cores de motif_colors e os textos de legend_labels na legenda
                      name = "Motif type") +                                     # Define o título da legenda: "Motif type"
 
-  scale_y_continuous(                                                           # Configura o eixo y contínuo
-    expand = expansion(mult = c(0, 0.03)),                                      # Sem folga embaixo do eixo e 3% de folga em cima
-    breaks = seq(0, 500, by = 50),                                              # Marcas do eixo de 50 em 50, de 0 até 500
-    labels = function(x) paste0(x, " Mb")                                       # Função que acrescenta " Mb" aos números do eixo
-  ) +                                                                           # Fecha o scale_y_continuous
-
-  theme_bw(base_size = 11) +                                                    # Aplica o tema preto e branco (theme_bw) com tamanho base de fonte 11
-  theme(                                                                        # Abre os ajustes finos de aparência
-    axis.text.x        = element_text(size = 9, color = "grey20",               # Texto do eixo x: tamanho 9 e cinza escuro
-                                      angle = 45, hjust = 1),                   # Continuação: inclinado 45 graus e alinhado à direita
-    axis.text.y        = element_text(size = 9, color = "grey20"),              # Texto do eixo y: tamanho 9 e cinza escuro
-    axis.title         = element_text(size = 11, face = "bold", color = "grey10"),  # Título dos eixos: tamanho 11, negrito, cinza escuro
-    axis.ticks         = element_line(color = "grey80", linewidth = 0.35),      # Marcas (ticks) dos eixos em cinza claro, linha fina
-
-    panel.grid.major.x = element_blank(),                                       # Remove as linhas de grade verticais principais
-    panel.grid.minor   = element_blank(),                                       # Remove as linhas de grade secundárias
-    panel.grid.major.y = element_line(color = "grey90", linewidth = 0.35),      # Mantém as linhas de grade horizontais principais, em cinza claro
-    panel.border       = element_rect(color = "grey75", linewidth = 0.5),       # Borda do painel em cinza
-
-    legend.position    = "right",                                               # Legenda à direita
-    legend.title       = element_text(size = 10, face = "bold", color = "grey10"),  # Título da legenda: tamanho 10, negrito, cinza escuro
-    legend.text        = element_text(size = 8.5, color = "grey25"),            # Texto da legenda: tamanho 8,5 e cinza
-    legend.key.size    = unit(0.4, "cm"),                                       # Tamanho dos quadradinhos de cor da legenda
-    legend.spacing.y   = unit(0.15, "cm"),                                      # Espaço vertical entre os itens da legenda
-
-    plot.title         = element_text(size = 13, face = "bold", hjust = 0.5,    # Título do gráfico: tamanho 13, negrito, centralizado (hjust = 0.5)
-                                      color = "grey10", margin = margin(b = 4)),  # Continuação: cor cinza escuro e margem inferior de 4 pontos
-    plot.subtitle      = element_text(size = 9, hjust = 0.5, color = "grey50",  # Subtítulo: tamanho 9, centralizado, cinza médio
-                                      margin = margin(b = 8)),                  # Continuação: margem inferior de 8 pontos
-    plot.caption       = element_text(size = 7.5, color = "grey55",             # Nota de rodapé: tamanho 7,5 e cinza médio
-                                      hjust = 0.5, margin = margin(t = 8)),     # Continuação: centralizada, com margem superior de 8 pontos
-    plot.background    = element_rect(fill = "white", color = NA),              # Fundo geral do gráfico branco, sem borda
-    panel.background   = element_rect(fill = "white", color = NA),              # Fundo do painel branco, sem borda
-    plot.margin        = margin(14, 14, 14, 14)                                 # Margens do gráfico (topo, direita, base e esquerda)
+  scale_y_mb +                                                                  # Aplica a escala do eixo y definida acima (em Mb)
+  theme_map +                                                                   # Aplica o tema comum definido acima
+  theme(                                                                        # Acrescenta ajustes que só existem neste mapa (legenda por categorias)
+    legend.key.size  = unit(0.4, "cm"),                                         # Tamanho dos quadradinhos de cor da legenda
+    legend.spacing.y = unit(0.15, "cm")                                         # Espaço vertical entre os itens da legenda
   ) +                                                                           # Fecha o theme
+
+  guides(color = guide_legend(                                                  # Ajusta a legenda de cores (guides) para os quadrados não herdarem a espessura gigante dos traços do mapa
+    override.aes = list(linewidth = 4, alpha = 1)                               # Só na legenda, o traço passa a ter espessura 4 e transparência normal (alpha = 1), o que encolhe cada quadrado
+  )) +                                                                          # Fecha o guide_legend e o guides
 
   labs(                                                                         # Define os textos do gráfico
     title    = "Physical Map: Genomic Distribution of Discovered SSRs",         # Título do gráfico
-    subtitle = paste0(format(nrow(map_data_disc), big.mark = ","),              # Subtítulo montado com paste0: começa com o número de loci, com separador de milhar
-                      " loci across ",                                          # Texto fixo " loci across "
-                      length(unique(map_data_disc$chr)),                        # Número de cromossomos distintos (unique + length)
-                      " chromosomes  |  Total: ",                               # Texto fixo " chromosomes  |  Total: "
-                      format(TOTAL_CHR_SIZE_BP / 1e6, digits = 4), " Mb"),      # Tamanho total do genoma em Mb com 4 dígitos significativos; o parêntese fecha o paste0
+    subtitle = resumo_loci,                                                     # Subtítulo: o texto de resumo montado acima
     x       = "Chromosome",                                                     # Título do eixo x
     y       = "Position (Mb)",                                                  # Título do eixo y
     caption = "Each mark represents one SSR locus"                              # Nota de rodapé do gráfico
   )                                                                             # Fecha o labs
 
-# Export
-ggsave("physical_map_ssr_discovered.png", physical_map_disc,                    # Salva o mapa em PNG com o nome indicado
-       width = 220, height = 180, units = "mm", dpi = 600, bg = "white")        # Define largura 220 mm, altura 180 mm, resolução 600 dpi e fundo branco
+salvar_figura(physical_map_motif, "physical_map_ssr_discovered", 220, 180)      # Salva o mapa de motifs em PNG e TIFF (220 mm de largura e 180 mm de altura)
 
-ggsave("physical_map_ssr_discovered.tiff", physical_map_disc,                   # Salva o mesmo mapa em TIFF
-       width = 220, height = 180, units = "mm", dpi = 600,                      # Define largura 220 mm, altura 180 mm e resolução 600 dpi
-       compression = "lzw", bg = "white")                                       # Compressão LZW (sem perda de qualidade) e fundo branco
+# Side-by-side figure
+physical_map_lado <- (physical_map_motif + labs(subtitle = NULL)) +             # Mapa de motifs à esquerda, sem o subtítulo próprio (labs(subtitle = NULL) remove o texto só nesta figura combinada)
+  (physical_map_heat + labs(subtitle = NULL, y = NULL)) +                       # Mapa de calor à direita, sem subtítulo e sem o título do eixo y, que repetiria "Position (Mb)"
+  plot_layout(ncol = 2) +                                                       # Organiza os dois gráficos em 2 colunas, ou seja, lado a lado
+  plot_annotation(                                                              # Adiciona textos que valem para a figura inteira
+    subtitle   = resumo_loci,                                                   # Subtítulo geral: o mesmo texto de resumo, escrito uma única vez
+    tag_levels = "A",                                                           # Adiciona os rótulos A e B no canto de cada gráfico
+    theme      = theme(plot.subtitle = element_text(size = 10, hjust = 0.5,     # Formata o subtítulo geral: tamanho 10 e centralizado
+                                                    color = "grey40",           # Continuação: cinza médio
+                                                    margin = margin(b = 6)))    # Margem inferior de 6 pontos, que afasta o subtítulo dos gráficos; os parênteses fecham margin, element_text e theme
+  )                                                                             # Fecha o plot_annotation
+
+salvar_figura(physical_map_lado, "physical_map_ssr_lado_a_lado", 440, 180)      # Salva a figura lado a lado em PNG e TIFF (440 mm, o dobro de cada mapa, e 180 mm de altura)
 ```
